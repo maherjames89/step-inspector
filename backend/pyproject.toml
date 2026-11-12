@@ -1,0 +1,15 @@
+[project]
+name = "step-analyzer"
+version = "0.1.0"
+description = "STEP Inspector backend"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "cadquery-ocp",
+    "fastapi",
+    "mcp>=2.3.0",
+    "python-multipart",
+    "uvicorn[standard]",
+]
+
+[tool.uv]
+package = false
