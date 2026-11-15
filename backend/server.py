@@ -31,9 +31,13 @@ ambiguous (for example a partial cylinder could be a fillet or a bend), say what
 When your answer refers to specific features, call highlight_faces with their face_ids (one call
 per group, with a short label) so the user sees them in the viewer. Highlight colors are
 assigned in call order: 1st orange, 2nd blue, 3rd green, 4th purple, 5th yellow.
-The user can click faces in the viewer to select them; a message may start with a
-[Faces selected in the viewer: ...] note. Then "this", "these" or "here" means those faces.
-Selected faces are already shown to the user, so don't re-highlight them unless asked."""
+The user can click faces in the viewer to select them, or select whole solids in the model tree;
+a message may start with a [Faces selected ...] or [Solids selected ...] note. Then "this",
+"these" or "here" means that selection. Selected items are already shown to the user, so don't
+re-highlight them unless asked.
+Solids have names from the STEP file (often part numbers). When the user asks to hide, show or
+isolate parts ("hide the rivets", "show only the clips"), call set_visibility; prefer its
+name_contains argument over listing every solid."""
 
 MCP_CONFIG = json.dumps({
     "mcpServers": {"step": {"command": sys.executable, "args": [str(BACKEND / "mcp_server.py")]}}
@@ -60,23 +64,35 @@ async def upload(file: UploadFile):
     path = WORK / "current.step"
     path.write_bytes(await file.read())
     try:
-        shape = geometry.load_step(str(path))
+        model = geometry.load_model(str(path))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+    shape = model["shape"]
     bbox = geometry.bounding_box(shape)
     faces = geometry.face_map(shape)
+    edges = geometry.edge_map(shape)
+    solids, loose = geometry.structure(model, faces, edges)
     (WORK / "current.json").write_text(json.dumps(
         {"name": file.filename, "path": str(path), "loaded_at": time.time()}))
     session.clear()
-    session.update(name=file.filename, faces=faces)  # new file -> new Claude conversation
+    # new file -> new Claude conversation
+    session.update(name=file.filename, faces=faces, edges=edges, solids=solids)
     return {
         "name": file.filename,
         "bbox": bbox,
-        "solids": geometry.count_solids(shape),
+        "solidCount": len(solids),
         "faceCount": len(faces),
+        "solids": [{k: v for k, v in s.items() if k != "shape"} for s in solids],
+        "loose": loose,
+        "faceTypes": [geometry.surface_type(f) for f in faces],
         "faces": geometry.tessellate(shape, faces, bbox),
+        "edges": geometry.discretize_edges(edges, bbox),
     }
+
+
+def _ids(text: str) -> list[int]:
+    return [int(x) for x in text.split(",") if x.strip().isdigit()]
 
 
 def _face_infos(ids: list[int]) -> list[dict]:
@@ -84,15 +100,36 @@ def _face_infos(ids: list[int]) -> list[dict]:
     return [geometry.face_info(i, faces[i - 1]) for i in ids if 1 <= i <= len(faces)]
 
 
+def _solid_infos(ids: list[int]) -> list[dict]:
+    solids = session.get("solids", [])
+    out = []
+    for i in ids:
+        if 1 <= i <= len(solids):
+            s = solids[i - 1]
+            bb = geometry.bounding_box(s["shape"])
+            out.append({"solid_id": i, "name": s["name"], "assembly": "/".join(s["path"]),
+                        "faces": len(s["faceIds"]),
+                        "volume_mm3": round(geometry.volume_props(s["shape"])[0], 3),
+                        "size_xyz": [round(h - l, 3) for l, h in zip(bb["min"], bb["max"])]})
+    return out
+
+
 @app.get("/api/faces")
 def face_details(ids: str):
     """Details for faces the user selected in the viewer, e.g. /api/faces?ids=3,27"""
-    return _face_infos([int(x) for x in ids.split(",") if x.strip().isdigit()])
+    return _face_infos(_ids(ids))
+
+
+@app.get("/api/edges")
+def edge_details(ids: str):
+    edges = session.get("edges", [])
+    return [geometry.edge_info(i, edges[i - 1]) for i in _ids(ids) if 1 <= i <= len(edges)]
 
 
 class ChatIn(BaseModel):
     message: str
-    selection: list[int] = []
+    selection: list[int] = []      # face IDs selected individually
+    solids: list[int] = []         # solid IDs selected as whole parts
 
 
 def _sse(event: dict) -> str:
@@ -174,11 +211,13 @@ async def _run_claude(message: str):
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     message = body.message
+    # Tell Claude what "this" refers to: what is selected in the viewer.
+    if body.solids and "solids" in session:
+        message = (f"[Solids selected in the viewer: {json.dumps(_solid_infos(body.solids))}. "
+                   f"They are solid_ids in the same numbering the tools use.]\n\n{message}")
     if body.selection and "faces" in session:
-        # Tell Claude what "this" refers to: the faces selected in the viewer.
-        infos = _face_infos(body.selection)
-        message = (f"[Faces selected in the viewer: {json.dumps(infos)}. They are face_ids in the "
-                   f"same numbering the tools use.]\n\n{message}")
+        message = (f"[Faces selected in the viewer: {json.dumps(_face_infos(body.selection))}. "
+                   f"They are face_ids in the same numbering the tools use.]\n\n{message}")
     return StreamingResponse(_run_claude(message), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
 

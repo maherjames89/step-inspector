@@ -5,21 +5,145 @@ import math
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRep import BRep_Builder
+from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GCPnts import GCPnts_TangentialDeflection
+from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
-from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
+from OCP.STEPCAFControl import STEPCAFControl_Reader
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TDataStd import TDataStd_Name
+from OCP.TDF import TDF_Label, TDF_LabelSequence
+from OCP.TDocStd import TDocStd_Document
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS
+from OCP.TopoDS import TopoDS, TopoDS_Compound
+from OCP.XCAFDoc import XCAFDoc_DocumentTool, XCAFDoc_ShapeTool
 
 
 def load_step(path: str):
-    reader = STEPControl_Reader()
-    if reader.ReadFile(path) != IFSelect_RetDone:
+    return load_model(path)["shape"]
+
+
+def _label_name(label):
+    attr = TDataStd_Name()
+    if label.FindAttribute(TDataStd_Name.GetID_s(), attr):
+        return attr.Get().ToExtString().strip()
+    return ""
+
+
+def load_model(path: str) -> dict:
+    """Read a STEP file with its assembly structure and part names (XCAF).
+
+    Returns {"shape": compound of all leaf parts in tree order,
+             "leaves": [{"shape", "name", "path"}]}  (path = names of parent assemblies).
+    The compound's sub-shape order defines face and edge IDs, so every consumer
+    (mesh, tools, tree) must load through this function.
+    """
+    doc = TDocStd_Document(TCollection_ExtendedString("step"))
+    reader = STEPCAFControl_Reader()
+    reader.SetNameMode(True)
+    if reader.ReadFile(path) != IFSelect_RetDone or not reader.Transfer(doc):
         raise ValueError("Could not read STEP file")
-    reader.TransferRoots()
-    return reader.OneShape()
+    tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+
+    leaves = []
+
+    def walk(label, loc, parents, keys, key):
+        name = _label_name(label)
+        if XCAFDoc_ShapeTool.IsAssembly_s(label):
+            comps = TDF_LabelSequence()
+            XCAFDoc_ShapeTool.GetComponents_s(label, comps)
+            for i in range(1, comps.Length() + 1):
+                comp = comps.Value(i)
+                ref = TDF_Label()
+                XCAFDoc_ShapeTool.GetReferredShape_s(comp, ref)
+                walk(ref, loc.Multiplied(XCAFDoc_ShapeTool.GetLocation_s(comp)),
+                     parents + [name or "Assembly"], keys + [key], f"{key}.{i}")
+        else:
+            shape = XCAFDoc_ShapeTool.GetShape_s(label)
+            if not shape.IsNull():
+                # pathKeys[k] uniquely identifies the assembly instance named path[k]
+                # (two copies of the same sub-assembly get different keys)
+                leaves.append({"shape": shape.Moved(loc), "name": name, "path": parents, "pathKeys": keys})
+
+    free = TDF_LabelSequence()
+    tool.GetFreeShapes(free)
+    for i in range(1, free.Length() + 1):
+        walk(free.Value(i), TopLoc_Location(), [], [], f"r{i}")
+
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for leaf in leaves:
+        builder.Add(compound, leaf["shape"])
+    if not leaves:
+        raise ValueError("STEP file contains no geometry")
+    return {"shape": compound, "leaves": leaves}
+
+
+def edge_map(shape):
+    """Stable edge list: edges[i] has edge ID i + 1 (degenerate edges skipped)."""
+    return [TopoDS.Edge(e) for e in _unique(shape, TopAbs_EDGE) if not BRep_Tool.Degenerated_s(TopoDS.Edge(e))]
+
+
+def structure(model, faces, edges):
+    """Solids with names and their face/edge IDs, plus loose faces/edges not in any solid."""
+    face_id = {hash(f): i for i, f in enumerate(faces, start=1)}
+    edge_id = {hash(e): i for i, e in enumerate(edges, start=1)}
+    solids, used_faces, used_edges = [], set(), set()
+    for leaf in model["leaves"]:
+        leaf_solids = _unique(leaf["shape"], TopAbs_SOLID)
+        for k, solid in enumerate(leaf_solids, start=1):
+            f_ids = [face_id[hash(f)] for f in _unique(solid, TopAbs_FACE) if hash(f) in face_id]
+            e_ids = [edge_id[hash(e)] for e in _unique(solid, TopAbs_EDGE) if hash(e) in edge_id]
+            used_faces.update(f_ids)
+            used_edges.update(e_ids)
+            name = leaf["name"] or "Solid"
+            if len(leaf_solids) > 1:
+                name = f"{name} #{k}"
+            solids.append({"id": len(solids) + 1, "name": name, "path": leaf["path"], "pathKeys": leaf["pathKeys"],
+                           "faceIds": f_ids, "edgeIds": e_ids, "shape": solid})
+    # Edges bounding loose faces belong with those faces, not with free edges.
+    loose_faces = [i for i in range(1, len(faces) + 1) if i not in used_faces]
+    for i in loose_faces:
+        used_edges.update(edge_id[hash(e)] for e in _unique(faces[i - 1], TopAbs_EDGE) if hash(e) in edge_id)
+    loose_edges = [i for i in range(1, len(edges) + 1) if i not in used_edges]
+    return solids, {"faceIds": loose_faces, "edgeIds": loose_edges}
+
+
+def discretize_edges(edges, bbox):
+    """Polylines for drawing real B-rep edges in the viewer."""
+    diag = math.dist(bbox["min"], bbox["max"]) or 1.0
+    out = []
+    for i, e in enumerate(edges, start=1):
+        curve = BRepAdaptor_Curve(e)
+        try:
+            pts = GCPnts_TangentialDeflection(curve, 0.2, diag * 0.0005)
+            n = pts.NbPoints()
+            coords = []
+            for k in range(1, n + 1):
+                p = pts.Value(k)
+                coords += [round(p.X(), 4), round(p.Y(), 4), round(p.Z(), 4)]
+        except Exception:
+            continue
+        out.append({"id": i, "points": coords})
+    return out
+
+
+def edge_info(edge_id, edge):
+    curve = BRepAdaptor_Curve(edge)
+    t = curve.GetType()
+    kind = (t.name if hasattr(t, "name") else str(t).split(".")[-1]).removeprefix("GeomAbs_").lower()
+    props = GProp_GProps()
+    BRepGProp.LinearProperties_s(edge, props)
+    info = {"edge_id": edge_id, "type": kind, "length": round(props.Mass(), 3)}
+    if kind == "circle":
+        info["diameter"] = round(2 * curve.Circle().Radius(), 3)
+    return info
 
 
 def bounding_box(shape):
@@ -66,7 +190,7 @@ def tessellate(shape, faces, bbox):
         positions = []
         for n in range(1, tri.NbNodes() + 1):
             p = tri.Node(n).Transformed(trsf)
-            positions += [p.X(), p.Y(), p.Z()]
+            positions += [round(p.X(), 4), round(p.Y(), 4), round(p.Z(), 4)]
         reversed_ = face.Orientation() == TopAbs_REVERSED
         indices = []
         for t in range(1, tri.NbTriangles() + 1):

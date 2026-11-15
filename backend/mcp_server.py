@@ -5,6 +5,7 @@ These tools always operate on that "current model", so Claude never handles path
 """
 
 import json
+import re
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -29,10 +30,29 @@ def _model():
     meta = json.loads(meta_path.read_text())
     key = (meta["path"], meta["loaded_at"])
     if _cache.get("key") != key:
-        shape = g.load_step(meta["path"])
+        model = g.load_model(meta["path"])
+        shape = model["shape"]
+        faces, edges = g.face_map(shape), g.edge_map(shape)
+        solids, _ = g.structure(model, faces, edges)  # same IDs as the viewer's tree
         _cache.clear()
-        _cache.update(key=key, name=meta["name"], shape=shape, faces=g.face_map(shape))
+        _cache.update(key=key, name=meta["name"], shape=shape, faces=faces, solids=solids)
     return _cache
+
+
+def _base_name(name: str) -> str:
+    """'RIVET-4-3.2_017' -> 'RIVET-4-3.2', 'BRACKET #2' -> 'BRACKET' (instance suffixes)."""
+    return re.sub(r"(\s*#\d+|_\d+)$", "", name)
+
+
+def _match(solids, solid_ids, name_contains):
+    if solid_ids:
+        wanted = set(solid_ids)
+        return [s for s in solids if s["id"] in wanted]
+    if name_contains:
+        needle = name_contains.lower()
+        return [s for s in solids if needle in s["name"].lower()
+                or any(needle in p.lower() for p in s["path"])]
+    return []
 
 
 @mcp.tool()
@@ -51,7 +71,7 @@ def get_model_summary() -> dict:
     return {
         "file": m["name"],
         "units": "mm",
-        "solids": len(g.solids(shape)),
+        "solids": len(m["solids"]),
         "faces": len(faces),
         "bounding_box": {"min": [g._r(x) for x in bb["min"]], "max": [g._r(x) for x in bb["max"]],
                          "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])]},
@@ -63,19 +83,58 @@ def get_model_summary() -> dict:
 
 
 @mcp.tool()
-def list_solids() -> list:
-    """List every solid body in the model (parts in an assembly appear as separate solids)
-    with its volume, centre of mass, bounding box size and face count. Lengths in mm."""
+def list_part_names() -> list:
+    """Names of the parts in the model (from the STEP file) with how many solids carry each,
+    ignoring instance suffixes like _001 or #2. Cheap overview of what an assembly contains."""
+    counts: dict = {}
+    for s in _model()["solids"]:
+        b = _base_name(s["name"])
+        counts[b] = counts.get(b, 0) + 1
+    return [{"name": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])]
+
+
+@mcp.tool()
+def list_solids(name_contains: str = "", limit: int = 100) -> list:
+    """List solid bodies (parts in an assembly appear as separate solids) with solid_id, name
+    from the STEP file, parent assembly, volume, centre of mass, bounding box size and face
+    count. Lengths in mm. Filter with name_contains (case-insensitive); large assemblies are cut
+    at `limit` rows, so use list_part_names for an overview first."""
+    solids = _model()["solids"]
+    if name_contains:
+        solids = _match(solids, None, name_contains)
     out = []
-    for i, s in enumerate(g.solids(_model()["shape"]), start=1):
-        vol, com = g.volume_props(s)
-        bb = g.bounding_box(s)
+    for s in solids[:limit]:
+        vol, com = g.volume_props(s["shape"])
+        bb = g.bounding_box(s["shape"])
         out.append({
-            "solid_id": i, "volume_mm3": g._r(vol), "center_of_mass": g._vec(com),
+            "solid_id": s["id"], "name": s["name"], "assembly": "/".join(s["path"]),
+            "volume_mm3": g._r(vol), "center_of_mass": g._vec(com),
             "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])],
-            "faces": len(g.face_map(s)),
+            "faces": len(s["faceIds"]),
         })
+    if len(solids) > limit:
+        out.append({"truncated": f"{len(solids) - limit} more solids not shown"})
     return out
+
+
+@mcp.tool()
+def set_visibility(action: str, solid_ids: list[int] | None = None, name_contains: str = "") -> dict:
+    """Hide or show solids in the user's 3D viewer and model tree.
+    action: "hide", "show", "isolate" (show only these, hide everything else) or "show_all".
+    Choose solids by solid_ids, or by name_contains (case-insensitive match on the solid name or
+    its parent assembly name, e.g. "rivet" or "CLIP-101"). show_all needs no selection."""
+    action = action.lower().strip()
+    if action not in ("hide", "show", "isolate", "show_all"):
+        return {"error": "action must be hide, show, isolate or show_all"}
+    solids = _model()["solids"]
+    if action == "show_all":
+        return {"action": action, "solid_ids": [], "count": len(solids)}
+    matched = _match(solids, solid_ids, name_contains)
+    if not matched:
+        return {"error": "No solids matched.", "hint": "Call list_part_names to see the names."}
+    names = sorted({_base_name(s["name"]) for s in matched})
+    return {"action": action, "solid_ids": [s["id"] for s in matched], "count": len(matched),
+            "names": names[:20]}
 
 
 @mcp.tool()

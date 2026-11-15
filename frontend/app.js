@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { createTree } from "./tree.js?v=7";
 
 const $ = (id) => document.getElementById(id);
 const messages = $("messages");
@@ -31,22 +32,44 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.4);
 scene.add(sun);
 
-let model = null;
+// ---------- Model state ----------
+let model = null;               // THREE.Group with everything
 let baseMaterial = null;
-const faceMeshes = new Map(); // face ID -> mesh
+let modelData = null;           // upload response
+const faceMeshes = new Map();   // face ID -> mesh
+const faceSolid = new Map();    // face ID -> solid ID
+const solidLines = new Map();   // solid ID -> LineSegments of its B-rep edges
+const edgePoints = new Map();   // edge ID -> flat [x,y,z,...] polyline
+const hiddenSolids = new Set();
+
+// Selection: individual faces, or whole solids (from the tree or double-click).
+const selection = new Map();    // face ID -> info from /api/faces (or null while loading)
+const selectedSolids = new Set();
+let hoverFaces = new Set();
+let hoverEdgeLine = null;
+
+const selectMaterial = new THREE.MeshStandardMaterial({
+  color: "#ffd21f", emissive: "#ffd21f", emissiveIntensity: 0.55, metalness: 0, roughness: 0.4, side: THREE.DoubleSide,
+});
+const hoverMaterial = new THREE.MeshStandardMaterial({
+  color: "#5ab0ff", emissive: "#5ab0ff", emissiveIntensity: 0.45, metalness: 0, roughness: 0.4, side: THREE.DoubleSide,
+});
+
+// A face's look: selected > hovered in tree > highlighted by Claude > plain.
+function applyMaterial(mesh) {
+  const id = mesh.userData.faceId;
+  if (selection.has(id) || selectedSolids.has(faceSolid.get(id))) mesh.material = selectMaterial;
+  else if (hoverFaces.has(id)) mesh.material = hoverMaterial;
+  else mesh.material = mesh.userData.hl || baseMaterial;
+}
+function applyAll() {
+  for (const m of faceMeshes.values()) applyMaterial(m);
+}
 
 // ---------- Highlighting (driven by Claude's highlight_faces tool calls) ----------
 const PALETTE = ["#e8772e", "#2f7fd8", "#3aa35b", "#9b59d0", "#e0b52a"];
 let highlightCount = 0;
 let turnHasHighlighted = false;
-
-// A face's look: selected > highlighted by Claude > plain.
-const selectMaterial = new THREE.MeshStandardMaterial({
-  color: "#ffd21f", emissive: "#ffd21f", emissiveIntensity: 0.55, metalness: 0, roughness: 0.4, side: THREE.DoubleSide,
-});
-function applyMaterial(mesh) {
-  mesh.material = selection.has(mesh.userData.faceId) ? selectMaterial : mesh.userData.hl || baseMaterial;
-}
 
 function clearHighlights() {
   for (const m of faceMeshes.values()) { m.userData.hl = null; applyMaterial(m); }
@@ -81,10 +104,125 @@ function highlightFaces(faceIds, label) {
   $("legend").hidden = false;
 }
 
-// ---------- Selection: click a face, shift-click to add, Esc / empty click to clear ----------
-const selection = new Map(); // face ID -> info from /api/faces (or null while loading)
+// ---------- Visibility ----------
+function setSolidsHidden(ids, hidden) {
+  for (const id of ids) hidden ? hiddenSolids.add(id) : hiddenSolids.delete(id);
+  applyVisibility();
+}
+function showAll() {
+  hiddenSolids.clear();
+  applyVisibility();
+}
+function isolate(ids) {
+  const keep = new Set(ids);
+  hiddenSolids.clear();
+  for (const s of modelData?.solids || []) if (!keep.has(s.id)) hiddenSolids.add(s.id);
+  applyVisibility();
+}
+function applyVisibility() {
+  for (const [fid, mesh] of faceMeshes) mesh.visible = !hiddenSolids.has(faceSolid.get(fid));
+  for (const [sid, lines] of solidLines) lines.visible = !hiddenSolids.has(sid);
+  $("showAll").hidden = hiddenSolids.size === 0;
+  updateStats();
+  tree.refresh();
+}
+function hiddenState(solidIds) {
+  if (!solidIds.length) return "visible";
+  let hidden = 0;
+  for (const id of solidIds) if (hiddenSolids.has(id)) hidden++;
+  return hidden === 0 ? "visible" : hidden === solidIds.length ? "hidden" : "partial";
+}
+
+// ---------- Tree ----------
+const tree = createTree($("treeBody"), {
+  onHover(t) {
+    setHover(t);
+  },
+  onClick(t, e) {
+    if (t.kind === "solid" || t.kind === "assembly") {
+      const ids = t.solidIds;
+      if (e.shiftKey) {
+        const allIn = ids.every((id) => selectedSolids.has(id));
+        for (const id of ids) allIn ? selectedSolids.delete(id) : selectedSolids.add(id);
+        setSelection([...selection.keys()]);
+      } else {
+        const same = ids.length === selectedSolids.size && ids.every((id) => selectedSolids.has(id)) && !selection.size;
+        selectedSolids.clear();
+        if (!same) ids.forEach((id) => selectedSolids.add(id));
+        setSelection([]);
+      }
+    } else if (t.kind === "face") {
+      if (!e.shiftKey) selectedSolids.clear();
+      toggleFaceSelection(t.id, e.shiftKey);
+    }
+  },
+  onToggle(t) {
+    const state = hiddenState(t.solidIds);
+    setSolidsHidden(t.solidIds, state !== "hidden");
+  },
+  hiddenState,
+  isSelected(t) {
+    if (t.kind === "face") return selection.has(t.id);
+    if (t.kind === "solid") return selectedSolids.has(t.id);
+    return false;
+  },
+  fetchEdges: (ids) => fetch(`/api/edges?ids=${ids.join(",")}`).then((r) => r.json()),
+});
+
+$("showAll").onclick = showAll;
+// Collapse the tree to a thin strip; remember the choice for next visit (best effort).
+function setTreeCollapsed(collapsed) {
+  $("tree").classList.toggle("collapsed", collapsed);
+  try { localStorage.setItem("treeCollapsed", collapsed ? "1" : "0"); } catch {}
+}
+$("treeCollapse").onclick = () => setTreeCollapsed(true);
+$("treeExpand").onclick = () => setTreeCollapsed(false);
+try { if (localStorage.getItem("treeCollapsed") === "1") $("tree").classList.add("collapsed"); } catch {}
+
+function setHover(t) {
+  const before = hoverFaces;
+  hoverFaces = new Set();
+  if (hoverEdgeLine) { scene.remove(hoverEdgeLine); hoverEdgeLine.geometry.dispose(); hoverEdgeLine = null; }
+  if (t) {
+    if (t.faceIds) t.faceIds.forEach((id) => hoverFaces.add(id));
+    else if (t.solidIds.length) {
+      const ids = new Set(t.solidIds);
+      for (const [fid, sid] of faceSolid) if (ids.has(sid)) hoverFaces.add(fid);
+    }
+    if (t.edgeIds) {
+      const pos = [];
+      for (const id of t.edgeIds) pushSegments(pos, edgePoints.get(id));
+      if (pos.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        hoverEdgeLine = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: "#5ab0ff", depthTest: false }));
+        hoverEdgeLine.renderOrder = 10;
+        scene.add(hoverEdgeLine);
+      }
+    }
+  }
+  for (const id of new Set([...before, ...hoverFaces])) {
+    const m = faceMeshes.get(id);
+    if (m) applyMaterial(m);
+  }
+}
+
+function pushSegments(out, pts) {
+  if (!pts) return;
+  for (let i = 0; i + 5 < pts.length; i += 3) out.push(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], pts[i + 4], pts[i + 5]);
+}
+
+// ---------- Picking in the viewer: click a face, shift-click to add, double-click selects its solid ----------
 const raycaster = new THREE.Raycaster();
 let downAt = null;
+
+function pick(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const visible = [...faceMeshes.values()].filter((m) => m.visible);
+  return raycaster.intersectObjects(visible, false)[0]?.object.userData.faceId;
+}
 
 renderer.domElement.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener("pointerup", (e) => {
@@ -92,32 +230,44 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const moved = Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]);
   downAt = null;
   if (moved > 4 || !model) return; // a drag is a rotate, not a pick
-  const r = renderer.domElement.getBoundingClientRect();
-  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects([...faceMeshes.values()], false)[0];
-  const id = hit?.object.userData.faceId;
+  const id = pick(e);
   if (!e.shiftKey) {
+    selectedSolids.clear();
     const keepOnly = id && selection.size === 1 && selection.has(id) ? null : id; // click again to deselect
     setSelection(keepOnly ? [keepOnly] : []);
   } else if (id) {
-    setSelection(selection.has(id) ? [...selection.keys()].filter((x) => x !== id) : [...selection.keys(), id]);
+    toggleFaceSelection(id, true);
   }
+  if (id) tree.reveal(faceSolid.get(id));
+});
+renderer.domElement.addEventListener("dblclick", (e) => {
+  const id = pick(e);
+  if (!id) return;
+  const sid = faceSolid.get(id);
+  if (!e.shiftKey) selectedSolids.clear();
+  selectedSolids.add(sid);
+  setSelection([]);
+  tree.reveal(sid);
 });
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && selection.size) setSelection([]);
+  if (e.key === "Escape" && (selection.size || selectedSolids.size)) {
+    selectedSolids.clear();
+    setSelection([]);
+  }
 });
 
+function toggleFaceSelection(id, additive) {
+  if (!additive) return setSelection(selection.size === 1 && selection.has(id) ? [] : [id]);
+  setSelection(selection.has(id) ? [...selection.keys()].filter((x) => x !== id) : [...selection.keys(), id]);
+}
+
 function setSelection(ids) {
-  const before = [...selection.keys()];
   const next = new Map(ids.map((id) => [id, selection.get(id) ?? null]));
   selection.clear();
   for (const [k, v] of next) selection.set(k, v);
-  for (const id of new Set([...before, ...ids])) {
-    const m = faceMeshes.get(id);
-    if (m) applyMaterial(m);
-  }
+  applyAll();
   renderChips();
+  tree.refresh();
   const missing = ids.filter((id) => !selection.get(id));
   if (missing.length) {
     fetch(`/api/faces?ids=${missing.join(",")}`).then((r) => r.json()).then((infos) => {
@@ -127,27 +277,42 @@ function setSelection(ids) {
   }
 }
 
+const solidById = (id) => modelData?.solids[id - 1];
+
 function describeFace(id, info) {
   if (!info) return `Face ${id}`;
   let s = `Face ${id} · ${info.type}`;
   if (info.diameter) s += ` Ø${+info.diameter.toFixed(2)}`;
   return s;
 }
+const describeSolid = (id) => `${solidById(id)?.name || "Solid"} (solid ${id})`;
 
 function renderChips() {
   const box = $("chips");
   box.innerHTML = "";
-  for (const [id, info] of selection) {
+  const addChip = (text, title, onRemove) => {
     const chip = document.createElement("span");
     chip.className = "chip";
-    chip.title = info ? `area ${info.area} mm²` : "";
+    chip.title = title;
     chip.innerHTML = `<span class="t"></span><button aria-label="Remove">×</button>`;
-    chip.querySelector(".t").textContent = describeFace(id, info);
-    chip.querySelector("button").onclick = () => setSelection([...selection.keys()].filter((x) => x !== id));
+    chip.querySelector(".t").textContent = text;
+    chip.querySelector("button").onclick = onRemove;
     box.appendChild(chip);
+  };
+  const solids = [...selectedSolids];
+  if (solids.length > 6) {
+    addChip(`${solids.length} solids`, solids.map(describeSolid).join(", "), () => { selectedSolids.clear(); setSelection([...selection.keys()]); });
+  } else {
+    for (const id of solids) {
+      addChip(describeSolid(id), "", () => { selectedSolids.delete(id); setSelection([...selection.keys()]); });
+    }
   }
-  box.hidden = selection.size === 0;
-  $("input").placeholder = selection.size ? `Ask about the selected face${selection.size > 1 ? "s" : ""}…` : "Ask about the part…";
+  for (const [id, info] of selection) {
+    addChip(describeFace(id, info), info ? `area ${info.area} mm²` : "", () => setSelection([...selection.keys()].filter((x) => x !== id)));
+  }
+  const n = selection.size + selectedSolids.size;
+  box.hidden = n === 0;
+  $("input").placeholder = n ? "Ask about the selection…" : "Ask about the part…";
 }
 
 function resize() {
@@ -165,31 +330,61 @@ new ResizeObserver(resize).observe(viewerEl);
   renderer.render(scene, camera);
 })();
 
+function updateStats() {
+  if (!modelData) return;
+  const sz = modelData.bbox.max.map((v, i) => (v - modelData.bbox.min[i]).toFixed(2));
+  const hidden = hiddenSolids.size ? ` (${hiddenSolids.size} hidden)` : "";
+  $("stats").textContent = `${modelData.solidCount} solid(s)${hidden} · ${modelData.faceCount} faces · ${sz.join(" × ")}`;
+  $("stats").hidden = false;
+}
+
 function showModel(data) {
   if (model) {
     model.traverse((o) => o.geometry?.dispose());
     scene.remove(model);
   }
+  modelData = data;
   model = new THREE.Group();
   faceMeshes.clear();
+  faceSolid.clear();
+  solidLines.clear();
+  edgePoints.clear();
+  hiddenSolids.clear();
   selection.clear();
+  selectedSolids.clear();
+  hoverFaces = new Set();
   renderChips();
-  const material = baseMaterial = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
+  baseMaterial = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
   clearHighlights();
-  const edgeMat = new THREE.LineBasicMaterial({ color: 0x333333, transparent: true, opacity: 0.35 });
 
+  for (const s of data.solids) for (const fid of s.faceIds) faceSolid.set(fid, s.id);
   for (const f of data.faces) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(f.positions, 3));
     g.setIndex(f.indices);
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, material);
+    const mesh = new THREE.Mesh(g, baseMaterial);
     mesh.name = `face-${f.id}`; // stable face ID shared with backend tools
     mesh.userData.faceId = f.id;
     faceMeshes.set(f.id, mesh);
     model.add(mesh);
-    model.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), edgeMat));
   }
+
+  // Real B-rep edges, one line object per solid so hiding a solid hides its edges.
+  for (const e of data.edges) edgePoints.set(e.id, e.points);
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x222222, transparent: true, opacity: 0.45 });
+  const addLines = (key, edgeIds) => {
+    const pos = [];
+    for (const id of edgeIds) pushSegments(pos, edgePoints.get(id));
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    const lines = new THREE.LineSegments(g, edgeMat);
+    model.add(lines);
+    if (key != null) solidLines.set(key, lines);
+  };
+  for (const s of data.solids) addLines(s.id, s.edgeIds);
+  addLines(null, data.loose.edgeIds);
   scene.add(model);
 
   // Frame the camera on the part.
@@ -203,10 +398,9 @@ function showModel(data) {
   camera.updateProjectionMatrix();
 
   $("viewerEmpty").hidden = true;
-  const s = $("stats");
-  const sz = data.bbox.max.map((v, i) => (v - data.bbox.min[i]).toFixed(2));
-  s.textContent = `${data.solids} solid(s) · ${data.faceCount} faces · ${sz.join(" × ")}`;
-  s.hidden = false;
+  $("tree").hidden = false;
+  tree.load(data);
+  applyVisibility();
 }
 
 // ---------- File loading ----------
@@ -225,7 +419,7 @@ async function loadFile(file) {
     showModel(data);
     $("fileLabel").textContent = data.name;
     status.textContent = `Loaded ${data.name}`;
-    addMsg(`Loaded ${data.name}: ${data.solids} solid(s), ${data.faceCount} faces. Ask me anything about it.`, "bot");
+    addMsg(`Loaded ${data.name}: ${data.solidCount} solid(s), ${data.faceCount} faces. Ask me anything about it.`, "bot");
   } catch (e) {
     status.textContent = `Failed to load ${file.name}: ${e.message}`;
   }
@@ -259,6 +453,7 @@ function addToolCall(turn, ev) {
   const d = document.createElement("details");
   d.className = "tool";
   d.dataset.id = ev.id;
+  d.dataset.name = ev.name;
   const args = Object.keys(ev.input || {}).length ? JSON.stringify(ev.input) : "";
   d.innerHTML = `<summary><span class="dot"></span><code></code><span class="args"></span></summary>
     <pre class="result">running…</pre>`;
@@ -271,9 +466,16 @@ function setToolResult(turn, ev) {
   const d = turn.querySelector(`.tool[data-id="${ev.id}"]`);
   if (!d) return;
   d.classList.add(ev.isError ? "err" : "ok");
-  let text = ev.text;
-  try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {}
-  d.querySelector(".result").textContent = text;
+  let parsed = null;
+  try { parsed = JSON.parse(ev.text); } catch {}
+  d.querySelector(".result").textContent = parsed ? JSON.stringify(parsed, null, 2) : ev.text;
+  // The server resolved which solids to hide/show; apply that to the viewer.
+  if (d.dataset.name === "set_visibility" && parsed && !parsed.error) {
+    if (parsed.action === "show_all") showAll();
+    else if (parsed.action === "hide") setSolidsHidden(parsed.solid_ids, true);
+    else if (parsed.action === "show") setSolidsHidden(parsed.solid_ids, false);
+    else if (parsed.action === "isolate") isolate(parsed.solid_ids);
+  }
 }
 
 function handleEvent(turn, ev) {
@@ -319,10 +521,11 @@ $("composer").addEventListener("submit", async (e) => {
   if (!text || busy) return;
   $("input").value = "";
   addMsg(text, "user");
-  const selected = [...selection.keys()];
-  if (selected.length) {
-    addMsg(`about ${selected.map((id) => describeFace(id, selection.get(id))).join(", ")}`, "user-ctx");
-  }
+  const faces = [...selection.keys()];
+  const solids = [...selectedSolids];
+  const about = [...solids.slice(0, 6).map(describeSolid), ...faces.map((id) => describeFace(id, selection.get(id)))];
+  if (solids.length > 6) about.unshift(`${solids.length} solids`);
+  if (about.length) addMsg(`about ${about.join(", ")}`, "user-ctx");
   setBusy(true);
   turnHasHighlighted = false;
   const turn = addTurn();
@@ -331,7 +534,7 @@ $("composer").addEventListener("submit", async (e) => {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text, selection: selected }),
+      body: JSON.stringify({ message: text, selection: faces, solids }),
     });
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

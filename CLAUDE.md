@@ -13,9 +13,9 @@ Chat shells out to the `claude` CLI headless; if answers fail with an auth error
 ## How it fits together
 
 - `backend/server.py` — FastAPI. Upload saves to `backend/.work/current.step` + `current.json`; chat runs `claude -p --output-format stream-json` with only the `step` MCP server and relays events to the browser as SSE.
-- `backend/mcp_server.py` — the geometry tools Claude calls. Reads the current model from `.work/`. `highlight_faces` does nothing server-side; the browser sees the tool call in the stream and colors the faces.
-- `backend/geometry.py` — OCP (Open Cascade) loading, per-face tessellation, analysis. **Face IDs** are 1-based positions in `face_map()` order; the mesh, the tools and the viewer selection all rely on that order staying identical.
-- `frontend/` — plain ES modules, no build step. Bump `app.js?v=N` in `index.html` after editing JS (browser module cache).
+- `backend/mcp_server.py` — the geometry tools Claude calls. Reads the current model from `.work/`. Viewer-side tools: `highlight_faces` does nothing server-side (the browser colors faces from the tool *call*); `set_visibility` resolves solids server-side (by id or `name_contains`) and the browser applies the tool *result*.
+- `backend/geometry.py` — OCP (Open Cascade) loading, per-face tessellation, analysis. Always load through `load_model()` (XCAF: keeps STEP part names and assembly structure). **Face, edge and solid IDs** are 1-based positions in `face_map()` / `edge_map()` / `structure()` order over that compound; the mesh, tree, tools and selection all rely on the order staying identical.
+- `frontend/` — plain ES modules, no build step. `tree.js` is the model tree (lazy rows, eye toggles). Bump the `?v=N` on `app.js` in `index.html` and on the `tree.js` import in `app.js` after editing JS (browser module cache).
 
 ## Test files
 

@@ -34,9 +34,18 @@
     <div class="viewer-empty" id="viewerEmpty">3D view appears here</div>
     <div class="stats" id="stats" hidden></div>
     <div class="legend" id="legend" hidden></div>
+    <aside class="tree" id="tree" hidden>
+      <button class="tree-strip" id="treeExpand" title="Show model tree" aria-label="Show model tree"><span class="i">»</span><span class="t">Model tree</span></button>
+      <header class="tree-head">
+        <span class="tree-title">Model tree</span>
+        <button class="show-all" id="showAll" hidden>Show all</button>
+        <button class="tree-collapse" id="treeCollapse" title="Collapse model tree" aria-label="Collapse model tree">«</button>
+      </header>
+      <div class="tree-body" id="treeBody"></div>
+    </aside>
   </section>
 </main>
 <div class="drop-overlay" id="dropOverlay">Drop STEP file to load</div>
-<script type="module" src="/static/app.js?v=5"></script>
+<script type="module" src="/static/app.js?v=8"></script>
 </body>
 </html>
