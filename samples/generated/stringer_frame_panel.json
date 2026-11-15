@@ -1,0 +1,39 @@
+{
+  "file": "stringer_frame_panel.step",
+  "units": "mm",
+  "solids": 464,
+  "groups_by_part_number": {
+    "BOLT-4.8": 24,
+    "CLIP-101": 15,
+    "FRAME-401": 3,
+    "NUT-4.8": 24,
+    "RIVET-4-3.2": 376,
+    "RIVET-4-3.6": 4,
+    "SKIN-001": 1,
+    "STRINGER-301": 5,
+    "TIE-201": 12
+  },
+  "expected_shape_groups_note": "Shape grouping should split TIE-201 into 10 x 1.6 mm and 2 x 2.0 mm (near-duplicates), and rivets into RIVET-4-3.2 and RIVET-4-3.6. Knock-on near-duplicates: the 4 BOLT-4.8 at the thick ties are 0.4 mm longer (same part number), and stringer 3 has one extra rivet hole (the pitch defect), so it differs slightly from the other 4 STRINGER-301. FRAME-401 and CLIP-101 instances are identical in shape (one clip has a misplaced hole).",
+  "defects": [
+    {
+      "type": "pitch",
+      "where": "skin rivets on stringer 3 near x=495..520",
+      "detail": "extra rivet at x=505, 10 mm (2.5D) from its neighbour at x=495"
+    },
+    {
+      "type": "edge_distance",
+      "where": "CLIP-101 at frame 1 / stringer 2",
+      "detail": "leg rivet 4.8 mm (1.2D) from the leg end; others are 10 mm (2.5D)"
+    },
+    {
+      "type": "near_duplicate",
+      "where": "TIE-201 at frame 2, y=175",
+      "detail": "2.0 mm thick instead of 1.6 mm, same part number"
+    },
+    {
+      "type": "near_duplicate",
+      "where": "TIE-201 at frame 2, y=625",
+      "detail": "2.0 mm thick instead of 1.6 mm, same part number"
+    }
+  ]
+}

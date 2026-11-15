@@ -13,3 +13,8 @@ dependencies = [
 
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "cadquery>=2.8.0",
+]
