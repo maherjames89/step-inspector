@@ -7,7 +7,9 @@ dependencies = [
     "cadquery-ocp",
     "fastapi",
     "mcp>=2.3.0",
+    "numpy>=2.5.4",
     "python-multipart",
+    "scipy>=1.18.1",
     "uvicorn[standard]",
 ]
 

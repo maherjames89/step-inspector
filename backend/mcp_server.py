@@ -11,6 +11,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 
 import geometry as g
+import similarity
 
 WORK = Path(__file__).resolve().parent / ".work"
 mcp = MCPServer("step")
@@ -37,6 +38,15 @@ def _model():
         _cache.clear()
         _cache.update(key=key, name=meta["name"], shape=shape, faces=faces, solids=solids)
     return _cache
+
+
+def _shape_descriptors():
+    """Per-solid similarity descriptors, computed once per loaded model (needs the mesh)."""
+    m = _model()
+    if "descs" not in m:
+        mesh = {f["id"]: f for f in g.tessellate(m["shape"], m["faces"], g.bounding_box(m["shape"]))}
+        m["descs"] = {s["id"]: similarity.describe(s, mesh, m["faces"]) for s in m["solids"]}
+    return m["descs"]
 
 
 def _base_name(name: str) -> str:
@@ -135,6 +145,50 @@ def set_visibility(action: str, solid_ids: list[int] | None = None, name_contain
     names = sorted({_base_name(s["name"]) for s in matched})
     return {"action": action, "solid_ids": [s["id"] for s in matched], "count": len(matched),
             "names": names[:20]}
+
+
+@mcp.tool()
+def find_similar(solid_id: int, min_score: float | None = None) -> dict:
+    """Find solids that look like the anchor solid: same shape regardless of position,
+    rotation or uniform size (holes and small details barely count). Use it whenever the
+    user points at a part and says "like this", "similar", "all of these", or names a
+    kind of part they have selected. Works from geometry only, never from names.
+
+    Returns match_ids ranked by score (1 = identical shape), the default cutoff (placed at the
+    biggest drop in score), and near_misses just below it. Mirror images are listed separately.
+    Pass min_score to widen or narrow the group when the user says "include those too" or
+    "only exact copies" (0.9+ means near-identical). The viewer already highlights the matches
+    and, in a lighter shade, the near misses, so don't offer to highlight them again.
+    Names in the result are only for describing the group to the user."""
+    m = _model()
+    descs = _shape_descriptors()
+    try:
+        res = similarity.find_similar(solid_id, descs)
+    except ValueError as e:
+        return {"error": str(e)}
+    if min_score is not None:
+        pool = res["ranked"]
+        matches = [r for r in pool if r["score"] >= min_score]
+        near = [r for r in pool if min_score > r["score"] >= 0.2][:6]
+    else:
+        matches, near = res["matches"], res["near_misses"]
+    by_id = {s["id"]: s for s in m["solids"]}
+    counts: dict = {}
+    for r in matches:
+        b = _base_name(by_id[r["solid_id"]]["name"])
+        counts[b] = counts.get(b, 0) + 1
+    scores = [r["score"] for r in matches]
+    return {
+        "anchor": {"solid_id": solid_id, "name": by_id[solid_id]["name"]},
+        "count": len(matches),
+        "match_ids": [r["solid_id"] for r in matches],
+        "score_range": [min(scores), max(scores)] if scores else None,
+        "mirrored_ids": [r["solid_id"] for r in matches if r["mirrored"]],
+        "names_in_group": counts,
+        "near_misses": [{"solid_id": r["solid_id"], "name": by_id[r["solid_id"]]["name"],
+                         "score": r["score"]} for r in near],
+        "cutoff_used": min_score if min_score is not None else res["cutoff"],
+    }
 
 
 @mcp.tool()

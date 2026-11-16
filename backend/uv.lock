@@ -1292,7 +1292,9 @@ dependencies = [
     { name = "cadquery-ocp" },
     { name = "fastapi" },
     { name = "mcp" },
+    { name = "numpy" },
     { name = "python-multipart" },
+    { name = "scipy" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1306,7 +1308,9 @@ requires-dist = [
     { name = "cadquery-ocp" },
     { name = "fastapi" },
     { name = "mcp", specifier = ">=2.3.0" },
+    { name = "numpy", specifier = ">=2.5.4" },
     { name = "python-multipart" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "uvicorn", extras = ["standard"] },
 ]
 

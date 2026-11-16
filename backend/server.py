@@ -7,6 +7,7 @@ geometry MCP server (mcp_server.py) available, and relays its events to the brow
 import asyncio
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -21,6 +22,10 @@ BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
 WORK = BACKEND / ".work"
 WORK.mkdir(exist_ok=True)
+# Headless Claude runs from a folder outside the repo, so it does not load the developers'
+# CLAUDE.md (project notes, test answer keys) into the app's conversations.
+CLAUDE_CWD = Path(tempfile.gettempdir()) / "step-inspector-agent"
+CLAUDE_CWD.mkdir(exist_ok=True)
 
 SYSTEM_PROMPT = """You are STEP Inspector, an assistant for mechanical engineers. A STEP CAD
 model is loaded in the user's app and shown in a 3D viewer beside this chat. Answer questions
@@ -35,9 +40,15 @@ The user can click faces in the viewer to select them, or select whole solids in
 a message may start with a [Faces selected ...] or [Solids selected ...] note. Then "this",
 "these" or "here" means that selection. Selected items are already shown to the user, so don't
 re-highlight them unless asked.
-Solids have names from the STEP file (often part numbers). When the user asks to hide, show or
-isolate parts ("hide the rivets", "show only the clips"), call set_visibility; prefer its
-name_contains argument over listing every solid."""
+Identify kinds of parts by geometry, not by name: STEP names are often missing or meaningless.
+When a solid is selected and the user says "like this", "similar", "all of these", or names a kind
+of part ("hide all bolts like this one"), call find_similar with that solid as the anchor, tell
+the user how many matched and mention any near misses. The viewer highlights the group on its
+own; only hide, show or isolate it (set_visibility with match_ids) when the user asked for
+that. If the user corrects the group ("include those too", "only exact
+copies"), call find_similar again with min_score. If they ask for a kind of part with nothing
+selected, ask them to select one example; only fall back to set_visibility name_contains when
+they explicitly refer to names or part numbers."""
 
 MCP_CONFIG = json.dumps({
     "mcpServers": {"step": {"command": sys.executable, "args": [str(BACKEND / "mcp_server.py")]}}
@@ -140,7 +151,8 @@ def _tool_result_text(content) -> str:
     if isinstance(content, list):
         content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
     text = str(content)
-    return text if len(text) < 4000 else text[:4000] + "\n…(truncated)"
+    # Viewer-side tools (find_similar, set_visibility) need the whole JSON to apply it.
+    return text if len(text) < 200_000 else text[:200_000] + "\n…(truncated)"
 
 
 def _translate(ev: dict):
@@ -185,7 +197,7 @@ async def _run_claude(message: str):
         cmd += ["--resume", session["claude_session"]]
 
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=WORK, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        *cmd, cwd=CLAUDE_CWD, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         stdin=asyncio.subprocess.DEVNULL, limit=16 * 1024 * 1024,
     )
     got_done = False

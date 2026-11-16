@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { createTree } from "./tree.js?v=7";
+import { createTree } from "./tree.js?v=8";
 
 const $ = (id) => document.getElementById(id);
 const messages = $("messages");
@@ -78,8 +78,9 @@ function clearHighlights() {
   $("legend").hidden = true;
 }
 
-function highlightFaces(faceIds, label) {
-  const color = PALETTE[highlightCount++ % PALETTE.length];
+// opts.color overrides the next palette color; opts.count/unit change the legend count (default: faces).
+function highlightFaces(faceIds, label, opts = {}) {
+  const color = opts.color || PALETTE[highlightCount++ % PALETTE.length];
   const mat = new THREE.MeshStandardMaterial({
     color, emissive: color, emissiveIntensity: 0.35, metalness: 0.1, roughness: 0.5, side: THREE.DoubleSide,
   });
@@ -92,7 +93,7 @@ function highlightFaces(faceIds, label) {
   row.className = "legend-row";
   row.innerHTML = `<span class="swatch"></span><span class="label"></span>`;
   row.querySelector(".swatch").style.background = color;
-  row.querySelector(".label").textContent = `${label || "Highlighted"} (${found})`;
+  row.querySelector(".label").textContent = `${label || "Highlighted"} (${opts.count ?? found}${opts.unit ? " " + opts.unit : ""})`;
   $("legend").appendChild(row);
   if (!$("legend").querySelector(".clear")) {
     const btn = document.createElement("button");
@@ -475,6 +476,19 @@ function setToolResult(turn, ev) {
     else if (parsed.action === "hide") setSolidsHidden(parsed.solid_ids, true);
     else if (parsed.action === "show") setSolidsHidden(parsed.solid_ids, false);
     else if (parsed.action === "isolate") isolate(parsed.solid_ids);
+  }
+  // Similar parts: matches in a palette color, near misses in a lighter shade of it.
+  if (d.dataset.name === "find_similar" && parsed && !parsed.error) {
+    if (!turnHasHighlighted) clearHighlights();
+    turnHasHighlighted = true;
+    const facesOf = (ids) => ids.flatMap((id) => solidById(id)?.faceIds || []);
+    const color = PALETTE[highlightCount % PALETTE.length];
+    highlightFaces(facesOf(parsed.match_ids), `Like ${parsed.anchor.name}`, { count: parsed.count, unit: "parts" });
+    const near = parsed.near_misses.map((r) => r.solid_id);
+    if (near.length) {
+      const light = "#" + new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.6).getHexString();
+      highlightFaces(facesOf(near), "Near misses", { color: light, count: near.length, unit: "parts" });
+    }
   }
 }
 
