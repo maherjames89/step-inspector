@@ -2,7 +2,7 @@
 
 Pipeline (see the plan doc, "similar-part grouping"):
   1. Normalize: sample surface points, move to centre of mass, rotate onto principal axes of
-     inertia, scale by V^(1/3).
+     inertia, scale so the RMS distance of the surface from the centre is 1.
   2. Descriptors (cheap, cached per solid): principal-moment ratios, compactness, surface-type
      area shares, D2 distance histogram. Used as a loose filter.
   3. Precise check: aligned Chamfer distance between point clouds, trying the axis sign flips
@@ -83,12 +83,15 @@ def describe(solid, mesh_by_face, faces):
     moments, axes = np.linalg.eigh(inertia)          # ascending moments, axes as columns
     if np.linalg.det(axes) < 0:
         axes[:, 2] *= -1
-    scale = vol ** (1 / 3)
 
     rng = np.random.default_rng(SEED)
     centre = np.array([com.X(), com.Y(), com.Z()])
     pts, normals = _sample(tris, rng, N_DENSE)
-    pts = (pts - centre) @ axes / scale
+    pts = (pts - centre) @ axes
+    # Size = RMS distance of the surface from the centre. Volume-based scale (V^(1/3)) made a
+    # slightly thicker sheet part look uniformly smaller everywhere; the surface spread barely
+    # changes with wall thickness, so thin-walled parts compare by outline.
+    pts /= float(np.sqrt((pts ** 2).sum(axis=1).mean()))
     normals = normals @ axes
 
     # Rotational symmetry: two (nearly) equal moments -> free rotation about the remaining axis.
