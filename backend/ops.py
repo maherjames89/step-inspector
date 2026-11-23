@@ -398,42 +398,68 @@ def adjacent(model, ref: str, surface_type: str = "") -> list:
 
 # --------------------------------------------------------------------------- measure
 
+def _center_point(r):
+    if r["kind"] in ("point", "feature"):
+        return np.array(r["point"], dtype=float)
+    c = _props(r["shape"], r["kind"]).CentreOfMass()
+    return np.array([c.X(), c.Y(), c.Z()])
+
+
+def _measure(a, b, mode):
+    """One distance between two resolved items, in the given mode."""
+    if mode == "center":
+        pa, pb = _center_point(a), _center_point(b)
+        return {"a": a["ref"], "b": b["ref"], "distance": g._r(float(np.linalg.norm(pa - pb))),
+                "point_a": _clean(pa), "point_b": _clean(pb)}
+    return _dist(a, b)
+
+
+_MODE_DOC = """mode="gap" (default for distance): the shortest distance between the closest surfaces
+    (clearance; 0 when touching). mode="center": centre to centre (centre of mass for solids,
+    centroid for faces/edges, axis midpoint for features). Spacing or pitch between parts or
+    holes means centre to centre; clearance means gap. Features are measured by their axis in
+    gap mode, so for parallel holes both modes give the centre-to-centre spacing."""
+
+
 @op
 def center(model, refs: list) -> list:
     """Centre point of each item: centre of mass for a solid, area centroid for a face, length
     centroid for an edge, axis midpoint for a feature (with its axis direction). mm."""
     out = []
     for r in _refs(model, refs):
-        if r["kind"] in ("point", "feature"):
-            row = {"ref": r["ref"], "center": [g._r(x) for x in r["point"]]}
-            if "axis" in r:
-                row["axis"] = r["axis"]
-        else:
-            row = {"ref": r["ref"], "center": g._vec(_props(r["shape"], r["kind"]).CentreOfMass())}
+        row = {"ref": r["ref"], "center": _clean(_center_point(r))}
+        if "axis" in r:
+            row["axis"] = r["axis"]
         out.append(row)
     return out
 
 
 @op
-def distance(model, a: list, b: list, pairwise: bool = False) -> dict:
-    """Exact shortest distance (mm) between items, with the closest points. a and b are refs or
-    lists of refs. pairwise=False measures every item of a against every item of b;
-    pairwise=True measures a[i] against b[i]. Features are measured by their axis, so the
-    distance between two parallel hole features is their centre-to-centre spacing."""
+def distance(model, a: list, b: list, pairwise: bool = False, mode: str = "gap") -> dict:
+    """Exact distance (mm) between items, with the points it was measured between. a and b are
+    refs or lists of refs. pairwise=False measures every item of a against every item of b;
+    pairwise=True measures a[i] against b[i].
+    """
+    if mode not in ("gap", "center"):
+        return {"error": 'mode must be "gap" or "center"'}
     ra, rb = _refs(model, a), _refs(model, b)
     pairs = list(zip(ra, rb)) if pairwise else [(x, y) for x in ra for y in rb]
     if len(pairs) > MAX_PAIRS:
         return {"error": f"{len(pairs)} pairs is too many (max {MAX_PAIRS}); use nearest instead."}
-    rows = [d for d in (_dist(x, y) for x, y in pairs) if d]
+    rows = [d for d in (_measure(x, y, mode) for x, y in pairs) if d]
     vals = [d["distance"] for d in rows]
-    return {"pairs": rows, "min": min(vals) if vals else None, "max": max(vals) if vals else None}
+    return {"mode": mode, "pairs": rows, "min": min(vals) if vals else None,
+            "max": max(vals) if vals else None}
 
 
 @op
-def nearest(model, refs: list, among: list) -> list:
+def nearest(model, refs: list, among: list, mode: str = "center") -> list:
     """For each item in refs, the nearest other item in `among` and the distance (mm) to it.
-    Items present in both lists are never paired with themselves. Typical use: the spacing
-    from each hole to its nearest neighbour (refs = among = the holes)."""
+    Items present in both lists are never paired with themselves. Typical use: spacing from
+    each hole or part to its nearest neighbour (refs = among). Defaults to centre-to-centre.
+    """
+    if mode not in ("gap", "center"):
+        return {"error": 'mode must be "gap" or "center"'}
     ra, rb = _refs(model, refs), _refs(model, among)
     out = []
     for x in ra:
@@ -441,12 +467,16 @@ def nearest(model, refs: list, among: list) -> list:
         for y in rb:
             if y["ref"] == x["ref"]:
                 continue
-            d = _dist(x, y)
+            d = _measure(x, y, mode)
             if d and (best is None or d["distance"] < best["distance"]):
                 best = d
         out.append({"ref": x["ref"], "nearest": best["b"] if best else None,
-                    "distance": best["distance"] if best else None})
+                    "distance": best["distance"] if best else None, "mode": mode})
     return out
+
+
+distance.__doc__ += "    " + _MODE_DOC
+nearest.__doc__ += "    " + _MODE_DOC
 
 
 @op
@@ -597,6 +627,15 @@ def compute(model, expression: str, variables: dict) -> dict:
         return {"error": str(e)}
 
 
+def _item_names(it: dict) -> dict:
+    """Names an expression can use for one item: numeric fields, plus 3-vectors as _x/_y/_z."""
+    names = {k: v for k, v in it.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    for k, v in it.items():
+        if isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(c, (int, float)) for c in v):
+            names.update({f"{k}_x": v[0], f"{k}_y": v[1], f"{k}_z": v[2]})
+    return names
+
+
 @op
 def filter_items(model, items: list, condition: str) -> dict:
     """Keep the items (objects with named numeric fields) for which `condition` is true, e.g.
@@ -606,16 +645,43 @@ def filter_items(model, items: list, condition: str) -> dict:
     vertical holes). Other fields are carried along unchanged."""
     kept = []
     for it in items:
-        names = {k: v for k, v in it.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-        for k, v in it.items():
-            if isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(c, (int, float)) for c in v):
-                names.update({f"{k}_x": v[0], f"{k}_y": v[1], f"{k}_z": v[2]})
+        names = _item_names(it)
         try:
             if bool(_safe_eval(condition, names)):
                 kept.append(it)
         except (ValueError, SyntaxError, TypeError) as e:
             return {"error": f"{e} (item {it})"}
     return {"condition": condition, "kept": kept, "count": len(kept), "of": len(items)}
+
+
+@op
+def rank(model, items: list, by: str, order: str = "asc", top: int = 0) -> dict:
+    """Sort items (objects with named numeric fields) by a field or expression, e.g.
+    by="volume_mm3" or by="margin / diameter", order="asc" (smallest first) or "desc". Use it
+    for any "smallest / largest / closest / worst" question instead of comparing numbers
+    yourself. Items with equal values share a rank, and ties_at_top says how many share first
+    place (so "which is the smallest bolt" can honestly answer "20 are tied"). top=N keeps the
+    first N; 0 keeps all. 3-vectors are available as name_x/_y/_z."""
+    if order not in ("asc", "desc"):
+        return {"error": 'order must be "asc" or "desc"'}
+    scored = []
+    for it in items:
+        try:
+            value = float(_safe_eval(by, _item_names(it)))
+        except (ValueError, SyntaxError, TypeError) as e:
+            return {"error": f"{e} (item {it})"}
+        scored.append((value, it))
+    scored.sort(key=lambda x: x[0], reverse=(order == "desc"))
+    ranked, prev, r = [], None, 0
+    for i, (value, it) in enumerate(scored, start=1):
+        if prev is None or abs(value - prev) > 1e-9 * max(1.0, abs(value)):
+            r = i                                      # standard competition ranking: 1, 1, 3
+        prev = value
+        ranked.append({"rank": r, "value": g._r(value, 4), **it})
+    ties = sum(1 for x in ranked if x["rank"] == 1)
+    if top:
+        ranked = ranked[:top]
+    return {"by": by, "order": order, "count": len(scored), "ties_at_top": ties, "ranked": ranked}
 
 
 # --------------------------------------------------------------------------- show
