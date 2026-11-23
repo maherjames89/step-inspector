@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import geometry
+from model import Model
 
 BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -33,9 +34,26 @@ about its geometry using the step tools; never guess numbers you can measure. Al
 millimetres. Keep answers short and concrete: lead with the answer, then the key numbers.
 Use markdown sparingly (short lists or a small table are fine). If a tool's result is
 ambiguous (for example a partial cylinder could be a fillet or a bend), say what it could be.
-When your answer refers to specific features, call highlight_faces with their face_ids (one call
-per group, with a short label) so the user sees them in the viewer. Highlight colors are
-assigned in call order: 1st orange, 2nd blue, 3rd green, 4th purple, 5th yellow.
+The tools are generic building blocks: select (get_faces, get_edges, get_features, adjacent,
+find_similar), measure (center, distance, nearest, size, angle), relate (touching), aggregate
+(group_values, compute, filter_items) and show (highlight, set_visibility). Geometry is named by
+refs: solid:N, face:N, edge:N, feature:S.N (a hole or boss, measured by its axis) or [x,y,z].
+Combine them for engineering questions and pass lists to cover many items in one call. Examples:
+hole pitch = get_features(kind="hole") -> keep holes with the same axis (filter_items on
+axis_x/y/z) -> nearest(holes, among=holes), divided by diameter; edge margin of a hole =
+adjacent(feature) planar faces -> get_edges(face, boundary="outer") -> distance(feature, outline);
+unique sizes = size(...) -> group_values(...). Once you know the steps, send them together with
+run_pipeline (one call instead of many round trips; loops over holes go in a for_each); use the
+single tools only while exploring or when the next step depends on looking at a result.
+Use compute/filter_items for ratios and pass/fail
+so the arithmetic is exact. Briefly say how you measured (for example "edge = hole axis to the
+nearest outer edge of the leg face").
+When your answer refers to specific geometry, call highlight with its refs (one call per group,
+with a short label) so the user sees it in the viewer. If what you point at is small compared
+with the whole model (a hole, a clip, one fastener), also call focus on it so the view zooms
+in; use focus("model") when the user wants to see everything again. Inside a pipeline these are
+just more steps. Highlight colors are assigned in call
+order: 1st orange, 2nd blue, 3rd green, 4th purple, 5th yellow.
 The user can click faces in the viewer to select them, or select whole solids in the model tree;
 a message may start with a [Faces selected ...] or [Solids selected ...] note. Then "this",
 "these" or "here" means that selection. Selected items are already shown to the user, so don't
@@ -75,30 +93,24 @@ async def upload(file: UploadFile):
     path = WORK / "current.step"
     path.write_bytes(await file.read())
     try:
-        model = geometry.load_model(str(path))
+        model = Model(str(path), file.filename)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
-    shape = model["shape"]
-    bbox = geometry.bounding_box(shape)
-    faces = geometry.face_map(shape)
-    edges = geometry.edge_map(shape)
-    solids, loose = geometry.structure(model, faces, edges)
     (WORK / "current.json").write_text(json.dumps(
         {"name": file.filename, "path": str(path), "loaded_at": time.time()}))
     session.clear()
-    # new file -> new Claude conversation
-    session.update(name=file.filename, faces=faces, edges=edges, solids=solids)
+    session.update(name=file.filename, model=model)  # new file -> new Claude conversation
     return {
         "name": file.filename,
-        "bbox": bbox,
-        "solidCount": len(solids),
-        "faceCount": len(faces),
-        "solids": [{k: v for k, v in s.items() if k != "shape"} for s in solids],
-        "loose": loose,
-        "faceTypes": [geometry.surface_type(f) for f in faces],
-        "faces": geometry.tessellate(shape, faces, bbox),
-        "edges": geometry.discretize_edges(edges, bbox),
+        "bbox": model.bbox,
+        "solidCount": len(model.solids),
+        "faceCount": len(model.faces),
+        "solids": [{k: v for k, v in s.items() if k != "shape"} for s in model.solids],
+        "loose": model.loose,
+        "faceTypes": [geometry.surface_type(f) for f in model.faces],
+        "faces": list(model.mesh.values()),
+        "edges": geometry.discretize_edges(model.edges, model.bbox),
     }
 
 
@@ -107,12 +119,12 @@ def _ids(text: str) -> list[int]:
 
 
 def _face_infos(ids: list[int]) -> list[dict]:
-    faces = session.get("faces", [])
+    faces = session["model"].faces if "model" in session else []
     return [geometry.face_info(i, faces[i - 1]) for i in ids if 1 <= i <= len(faces)]
 
 
 def _solid_infos(ids: list[int]) -> list[dict]:
-    solids = session.get("solids", [])
+    solids = session["model"].solids if "model" in session else []
     out = []
     for i in ids:
         if 1 <= i <= len(solids):
@@ -133,7 +145,7 @@ def face_details(ids: str):
 
 @app.get("/api/edges")
 def edge_details(ids: str):
-    edges = session.get("edges", [])
+    edges = session["model"].edges if "model" in session else []
     return [geometry.edge_info(i, edges[i - 1]) for i in _ids(ids) if 1 <= i <= len(edges)]
 
 
@@ -224,10 +236,10 @@ async def _run_claude(message: str):
 async def chat(body: ChatIn):
     message = body.message
     # Tell Claude what "this" refers to: what is selected in the viewer.
-    if body.solids and "solids" in session:
+    if body.solids and "model" in session:
         message = (f"[Solids selected in the viewer: {json.dumps(_solid_infos(body.solids))}. "
                    f"They are solid_ids in the same numbering the tools use.]\n\n{message}")
-    if body.selection and "faces" in session:
+    if body.selection and "model" in session:
         message = (f"[Faces selected in the viewer: {json.dumps(_face_infos(body.selection))}. "
                    f"They are face_ids in the same numbering the tools use.]\n\n{message}")
     return StreamingResponse(_run_claude(message), media_type="text/event-stream",

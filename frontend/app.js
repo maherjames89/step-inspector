@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { createTree } from "./tree.js?v=8";
+import { createTree } from "./tree.js?v=17";
 
 const $ = (id) => document.getElementById(id);
 const messages = $("messages");
@@ -55,12 +55,18 @@ const hoverMaterial = new THREE.MeshStandardMaterial({
   color: "#5ab0ff", emissive: "#5ab0ff", emissiveIntensity: 0.45, metalness: 0, roughness: 0.4, side: THREE.DoubleSide,
 });
 
-// A face's look: selected > hovered in tree > highlighted by Claude > plain.
+// A face's look, strongest first: a face you clicked > hovered in the tree > highlighted by
+// Claude > part of a selected solid > see-through (blocking a focus target) > plain.
+// Claude's highlights beat solid selection, so "show me the hole in this part" stays visible.
 function applyMaterial(mesh) {
   const id = mesh.userData.faceId;
-  if (selection.has(id) || selectedSolids.has(faceSolid.get(id))) mesh.material = selectMaterial;
+  const sid = faceSolid.get(id);
+  if (selection.has(id)) mesh.material = selectMaterial;
   else if (hoverFaces.has(id)) mesh.material = hoverMaterial;
-  else mesh.material = mesh.userData.hl || baseMaterial;
+  else if (mesh.userData.hl) mesh.material = mesh.userData.hl;
+  else if (selectedSolids.has(sid)) mesh.material = selectMaterial;
+  else if (ghostSolids.has(sid)) mesh.material = ghostMaterial;
+  else mesh.material = baseMaterial;
 }
 function applyAll() {
   for (const m of faceMeshes.values()) applyMaterial(m);
@@ -72,6 +78,7 @@ let highlightCount = 0;
 let turnHasHighlighted = false;
 
 function clearHighlights() {
+  if (ghostSolids.size) setGhosts([]);
   for (const m of faceMeshes.values()) { m.userData.hl = null; applyMaterial(m); }
   highlightCount = 0;
   $("legend").innerHTML = "";
@@ -122,7 +129,7 @@ function isolate(ids) {
 }
 function applyVisibility() {
   for (const [fid, mesh] of faceMeshes) mesh.visible = !hiddenSolids.has(faceSolid.get(fid));
-  for (const [sid, lines] of solidLines) lines.visible = !hiddenSolids.has(sid);
+  for (const [sid, lines] of solidLines) lines.visible = !hiddenSolids.has(sid) && !ghostSolids.has(sid);
   $("showAll").hidden = hiddenSolids.size === 0;
   updateStats();
   tree.refresh();
@@ -221,7 +228,8 @@ function pick(e) {
   const r = renderer.domElement.getBoundingClientRect();
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  const visible = [...faceMeshes.values()].filter((m) => m.visible);
+  // Ghosted (see-through) parts don't catch clicks, so you can pick what's behind them.
+  const visible = [...faceMeshes.values()].filter((m) => m.visible && !ghostSolids.has(faceSolid.get(m.userData.faceId)));
   return raycaster.intersectObjects(visible, false)[0]?.object.userData.faceId;
 }
 
@@ -316,17 +324,157 @@ function renderChips() {
   $("input").placeholder = n ? "Ask about the selection…" : "Ask about the part…";
 }
 
+let modelRadius = 0; // bounding-sphere radius of the loaded model
+
+// Camera distance at which a sphere of radius r just fits, both across and up/down,
+// at the current aspect (the field of view is vertical, so narrow windows need more distance).
+function fitDistance(r) {
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  return r / Math.sin(Math.min(vfov, hfov) / 2);
+}
+
 function resize() {
   const { clientWidth: w, clientHeight: h } = viewerEl;
+  if (!w || !h) return;
+  // Keep the part framed the same way after a resize: remember the zoom relative to a full
+  // fit at the old size, and re-apply it at the new size (the user's own zoom is preserved).
+  const zoom = modelRadius ? camera.position.distanceTo(controls.target) / fitDistance(modelRadius) : 0;
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (zoom) {
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    camera.position.copy(controls.target).addScaledVector(dir, zoom * fitDistance(modelRadius));
+  }
 }
 new ResizeObserver(resize).observe(viewerEl);
 
+// Smooth camera moves (focus tool): position and orbit target ease to their goals.
+let camTween = null;
+const ghostSolids = new Set();          // solids made see-through because they block a focus target
+const ghostMaterial = new THREE.MeshStandardMaterial({
+  color: 0xb8bcc4, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide,
+});
+
+function setGhosts(ids) {
+  const changed = new Set([...ghostSolids, ...ids]);
+  ghostSolids.clear();
+  ids.forEach((id) => ghostSolids.add(id));
+  for (const [fid, mesh] of faceMeshes) if (changed.has(faceSolid.get(fid))) applyMaterial(mesh);
+  for (const [sid, lines] of solidLines) lines.visible = !hiddenSolids.has(sid) && !ghostSolids.has(sid);
+}
+
+// Up to n sample points spread over the target faces (from the viewer's own mesh).
+function samplePoints(faceIds, n = 24) {
+  const pts = [];
+  for (const id of faceIds) {
+    const pos = faceMeshes.get(id)?.geometry.getAttribute("position");
+    if (!pos) continue;
+    const step = Math.max(1, Math.floor(pos.count / Math.ceil(n / faceIds.length)));
+    for (let i = 0; i < pos.count; i += step) pts.push(new THREE.Vector3().fromBufferAttribute(pos, i));
+  }
+  return pts;
+}
+
+// For a camera position, which solids sit in front of the sample points? Returns the count of
+// rays blocked by the target's own solids (can't be ghosted) and the set of other blockers.
+function blockers(from, pts, targetFaces, targetSolids, visible) {
+  let selfBlocked = 0;
+  const others = new Set();
+  for (const p of pts) {
+    const toP = p.clone().sub(from);
+    const len = toP.length();
+    raycaster.set(from, toP.normalize());
+    raycaster.far = len - Math.max(len * 1e-3, 1e-4);
+    for (const hit of raycaster.intersectObjects(visible, false)) {
+      const fid = hit.object.userData.faceId;
+      if (targetFaces.has(fid)) break;
+      const sid = faceSolid.get(fid);
+      if (targetSolids.has(sid)) { selfBlocked++; break; }
+      others.add(sid);
+    }
+  }
+  raycaster.far = Infinity;
+  return { selfBlocked, others };
+}
+
+// Candidate view directions (target -> camera), most natural first. Holes and bosses: tilted
+// about 35 degrees off their axis (looking straight in shows only the fastener filling it).
+function candidateDirections(axis) {
+  const current = camera.position.clone().sub(controls.target).normalize();
+  const dirs = [];
+  if (axis) {
+    const a = new THREE.Vector3(...axis).normalize();
+    const u = new THREE.Vector3().crossVectors(a, Math.abs(a.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0)).normalize();
+    const v = new THREE.Vector3().crossVectors(a, u);
+    for (const side of [a, a.clone().negate()]) {
+      for (let k = 0; k < 8; k++) {
+        const t = (k / 8) * 2 * Math.PI;
+        const off = u.clone().multiplyScalar(Math.cos(t)).addScaledVector(v, Math.sin(t));
+        dirs.push(side.clone().multiplyScalar(Math.cos(0.6)).addScaledVector(off, Math.sin(0.6)).normalize());
+      }
+    }
+  } else {
+    dirs.push(current);
+    for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+      if (x || y || z) dirs.push(new THREE.Vector3(x, y, z).normalize());
+    }
+  }
+  return dirs.sort((p, q) => q.dot(current) - p.dot(current));
+}
+
+function focusOn(center, radius, padding = 1.5, faceIds = null, axis = null) {
+  // Very small or point-like targets still get a sensible view.
+  const r = Math.max(radius, modelRadius * 0.01, 1e-3);
+  const target = new THREE.Vector3(...center);
+  const dist = fitDistance(r) * padding;
+  let dir = camera.position.clone().sub(controls.target).normalize();
+  let ghosts = [];
+  if (faceIds?.length) {
+    const targetFaces = new Set(faceIds);
+    const targetSolids = new Set(faceIds.map((f) => faceSolid.get(f)));
+    const visible = [...faceMeshes.values()].filter((m) => m.visible);
+    const pts = samplePoints(faceIds);
+    // Pick the direction where the target's own part hides the least of it, then the one that
+    // needs the fewest other parts ghosted (ties: closest to the current view, since the
+    // candidates come sorted that way). Then ghost every other part still in the way.
+    let best = null;
+    for (const d of candidateDirections(axis)) {
+      const b = blockers(target.clone().addScaledVector(d, dist), pts, targetFaces, targetSolids, visible);
+      const score = b.selfBlocked * 1000 + b.others.size;
+      if (!best || score < best.score) best = { d, b, score };
+      if (score === 0) break;
+    }
+    dir = best.d;
+    ghosts = [...best.b.others];
+  }
+  setGhosts(ghosts);
+  camTween = {
+    t0: performance.now(), dur: 600,
+    fromPos: camera.position.clone(), toPos: target.clone().addScaledVector(dir, dist),
+    fromTarget: controls.target.clone(), toTarget: target,
+  };
+}
+
 (function loop() {
   requestAnimationFrame(loop);
+  if (camTween) {
+    const k = Math.min((performance.now() - camTween.t0) / camTween.dur, 1);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;   // ease in-out
+    camera.position.lerpVectors(camTween.fromPos, camTween.toPos, e);
+    controls.target.lerpVectors(camTween.fromTarget, camTween.toTarget, e);
+    if (k === 1) camTween = null;
+  }
   controls.update();
+  // Near plane follows the zoom so close-ups of small features on big models aren't clipped.
+  if (modelRadius) {
+    const near = Math.max(camera.position.distanceTo(controls.target) / 100, modelRadius / 1e5);
+    if (Math.abs(near - camera.near) > near * 0.05) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
+  }
   sun.position.copy(camera.position);
   renderer.render(scene, camera);
 })();
@@ -395,7 +543,8 @@ function showModel(data) {
   controls.target.copy(center);
   camera.near = radius / 100;
   camera.far = radius * 100;
-  camera.position.copy(center).add(new THREE.Vector3(1, -1.2, 0.9).normalize().multiplyScalar(radius * 2.6));
+  modelRadius = radius;
+  camera.position.copy(center).add(new THREE.Vector3(1, -1.2, 0.9).normalize().multiplyScalar(fitDistance(radius) * 1.1));
   camera.updateProjectionMatrix();
 
   $("viewerEmpty").hidden = true;
@@ -470,15 +619,36 @@ function setToolResult(turn, ev) {
   let parsed = null;
   try { parsed = JSON.parse(ev.text); } catch {}
   d.querySelector(".result").textContent = parsed ? JSON.stringify(parsed, null, 2) : ev.text;
-  // The server resolved which solids to hide/show; apply that to the viewer.
-  if (d.dataset.name === "set_visibility" && parsed && !parsed.error) {
+  if (!parsed) return;
+  if (d.dataset.name === "run_pipeline") {
+    // A pipeline reports the viewer-side steps it ran, in order (even if a later step failed).
+    for (const v of parsed.viewer || []) applyViewer(v.op, v.result);
+  } else {
+    applyViewer(d.dataset.name, parsed);
+  }
+}
+
+// Apply the result of a viewer-side tool (called alone or as a pipeline step).
+function applyViewer(name, parsed) {
+  if (!parsed || parsed.error) return;
+  // The server resolved which solids to hide/show.
+  if (name === "set_visibility") {
     if (parsed.action === "show_all") showAll();
     else if (parsed.action === "hide") setSolidsHidden(parsed.solid_ids, true);
     else if (parsed.action === "show") setSolidsHidden(parsed.solid_ids, false);
     else if (parsed.action === "isolate") isolate(parsed.solid_ids);
   }
+  // Generic highlight: the server resolved the refs (solids, faces, features) to face ids.
+  if (name === "highlight") {
+    // Keep old highlights until this answer highlights something new.
+    if (!turnHasHighlighted) clearHighlights();
+    turnHasHighlighted = true;
+    highlightFaces(parsed.face_ids || [], parsed.label, { count: parsed.count, unit: "items" });
+  }
+  // Zoom the camera onto the box the server computed.
+  if (name === "focus") focusOn(parsed.center, parsed.radius, parsed.padding, parsed.face_ids, parsed.axis);
   // Similar parts: matches in a palette color, near misses in a lighter shade of it.
-  if (d.dataset.name === "find_similar" && parsed && !parsed.error) {
+  if (name === "find_similar") {
     if (!turnHasHighlighted) clearHighlights();
     turnHasHighlighted = true;
     const facesOf = (ids) => ids.flatMap((id) => solidById(id)?.faceIds || []);
@@ -496,12 +666,6 @@ function handleEvent(turn, ev) {
   const thinking = turn.querySelector(".thinking");
   if (ev.type === "tool") {
     addToolCall(turn, ev);
-    if (ev.name === "highlight_faces") {
-      // Keep old highlights until this answer highlights something new.
-      if (!turnHasHighlighted) clearHighlights();
-      turnHasHighlighted = true;
-      highlightFaces(ev.input.face_ids || [], ev.input.label);
-    }
   }
   else if (ev.type === "tool_result") setToolResult(turn, ev);
   else if (ev.type === "text") {
