@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { createTree } from "./tree.js?v=17";
+import { createTree } from "./tree.js?v=25";
 
 const $ = (id) => document.getElementById(id);
 const messages = $("messages");
@@ -64,6 +64,7 @@ function applyMaterial(mesh) {
   if (selection.has(id)) mesh.material = selectMaterial;
   else if (hoverFaces.has(id)) mesh.material = hoverMaterial;
   else if (mesh.userData.hl) mesh.material = mesh.userData.hl;
+  else if (heat && heat.solidId === sid) mesh.material = hiddenMaterial;   // heat map drawn instead
   else if (selectedSolids.has(sid)) mesh.material = selectMaterial;
   else if (ghostSolids.has(sid)) mesh.material = ghostMaterial;
   else mesh.material = baseMaterial;
@@ -112,6 +113,120 @@ function highlightFaces(faceIds, label, opts = {}) {
   $("legend").hidden = false;
 }
 
+// ---------- Thickness heat map (from the wall_thickness tool) ----------
+// The solid's faces stay in place but invisible (so clicks still select them); a finer mesh
+// with a value per vertex is drawn on top. Values map to u in a 1-pixel-high band texture with
+// nearest filtering, so the bands have crisp contour lines like a CAE plot.
+const HEAT_STOPS = ["#2c3fd1", "#1f8ff0", "#1cc8d8", "#2fc46e", "#a6d630", "#f4d21f", "#f5911e", "#e0362c"];
+const hiddenMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+let heat = null;   // { solidId, group, min, max, edges }
+
+function bandColors(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0.5 : (i / (n - 1)) * (HEAT_STOPS.length - 1);
+    const k = Math.min(Math.floor(t), HEAT_STOPS.length - 2);
+    out.push(new THREE.Color(HEAT_STOPS[k]).lerp(new THREE.Color(HEAT_STOPS[k + 1]), t - k));
+  }
+  return out;
+}
+
+function clearHeatMap() {
+  if (heat) {
+    heat.group.traverse((o) => o.geometry?.dispose());
+    heat.group.parent?.remove(heat.group);
+    heat = null;
+    applyAll();
+  }
+  $("heatLegend").hidden = true;
+  $("heatTip").hidden = true;
+}
+
+async function showHeatMap(parsed) {
+  const data = await (await fetch(parsed.url)).json();
+  clearHeatMap();
+  if (!model) return;
+  const n = data.edges.length - 1;
+  const cols = bandColors(n);
+  const px = new Uint8Array(n * 4);
+  cols.forEach((c, i) => {
+    const s = c.clone().convertLinearToSRGB();
+    px.set([s.r * 255, s.g * 255, s.b * 255, 255], i * 4);
+  });
+  const tex = new THREE.DataTexture(px, n, 1);
+  tex.magFilter = tex.minFilter = THREE.NearestFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.05, roughness: 0.65, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const span = data.max - data.min || 1;
+  const group = new THREE.Group();
+  for (const f of data.faces) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(f.positions, 3));
+    const uv = new Float32Array(f.values.length * 2);
+    f.values.forEach((v, i) => { uv[2 * i] = Math.min(Math.max((v - data.min) / span, 0.0005), 0.9995); uv[2 * i + 1] = 0.5; });
+    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    g.setIndex(f.indices);
+    g.computeVertexNormals();
+    group.add(new THREE.Mesh(g, mat));
+  }
+  model.add(group);
+  heat = { solidId: data.solid_id, group, min: data.min, max: data.max, edges: data.edges };
+  applyAll();
+  applyVisibility();
+  renderHeatLegend(cols);
+}
+
+function renderHeatLegend(cols) {
+  const el = $("heatLegend");
+  el.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "heat-head";
+  head.innerHTML = `<span>Thickness (mm)</span>`;
+  const x = document.createElement("button");
+  x.className = "clear";
+  x.textContent = "Clear";
+  x.onclick = clearHeatMap;
+  head.appendChild(x);
+  el.appendChild(head);
+  const name = solidById(heat.solidId)?.name;
+  const sub = document.createElement("div");
+  sub.className = "heat-sub";
+  sub.textContent = name ? `${name} (solid:${heat.solidId})` : `solid:${heat.solidId}`;
+  el.appendChild(sub);
+  for (let i = cols.length - 1; i >= 0; i--) {   // thickest on top
+    const row = document.createElement("div");
+    row.className = "legend-row";
+    row.innerHTML = `<span class="swatch"></span><span></span>`;
+    row.firstChild.style.background = "#" + cols[i].getHexString();
+    row.lastChild.textContent = `${heat.edges[i].toFixed(2)} – ${heat.edges[i + 1].toFixed(2)}`;
+    el.appendChild(row);
+  }
+  el.hidden = false;
+}
+
+// Hover readout: the value under the cursor, from the interpolated texture coordinate.
+let heatHoverQueued = false;
+renderer.domElement.addEventListener("pointermove", (e) => {
+  if (!heat || heatHoverQueued) return;
+  heatHoverQueued = true;
+  requestAnimationFrame(() => {
+    heatHoverQueued = false;
+    if (!heat || !heat.group.visible) return;
+    const r = renderer.domElement.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    const hit = raycaster.intersectObjects(heat.group.children, false)[0];
+    const tip = $("heatTip");
+    if (!hit || !hit.uv) { tip.hidden = true; return; }
+    tip.textContent = `${(heat.min + hit.uv.x * (heat.max - heat.min)).toFixed(2)} mm`;
+    tip.style.left = `${e.clientX - r.left + 14}px`;
+    tip.style.top = `${e.clientY - r.top + 10}px`;
+    tip.hidden = false;
+  });
+});
+renderer.domElement.addEventListener("pointerleave", () => { $("heatTip").hidden = true; });
+
 // ---------- Visibility ----------
 function setSolidsHidden(ids, hidden) {
   for (const id of ids) hidden ? hiddenSolids.add(id) : hiddenSolids.delete(id);
@@ -130,6 +245,7 @@ function isolate(ids) {
 function applyVisibility() {
   for (const [fid, mesh] of faceMeshes) mesh.visible = !hiddenSolids.has(faceSolid.get(fid));
   for (const [sid, lines] of solidLines) lines.visible = !hiddenSolids.has(sid) && !ghostSolids.has(sid);
+  if (heat) heat.group.visible = !hiddenSolids.has(heat.solidId);
   $("showAll").hidden = hiddenSolids.size === 0;
   updateStats();
   tree.refresh();
@@ -297,6 +413,7 @@ function describeFace(id, info) {
 const describeSolid = (id) => `${solidById(id)?.name || "Solid"} (solid ${id})`;
 
 function renderChips() {
+  if (typeof refreshFormSelection === "function") refreshFormSelection();
   const box = $("chips");
   box.innerHTML = "";
   const addChip = (text, title, onRemove) => {
@@ -503,6 +620,8 @@ function showModel(data) {
   selectedSolids.clear();
   hoverFaces = new Set();
   renderChips();
+  heat = null;
+  $("heatLegend").hidden = true;
   baseMaterial = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
   clearHighlights();
 
@@ -591,8 +710,11 @@ $("picker").addEventListener("change", (e) => e.target.files[0] && loadFile(e.ta
 // ---------- Chat (streams Claude's activity, then the answer) ----------
 const md = (text) => DOMPurify.sanitize(marked.parse(text));
 
+let activeTurn = null;   // the answer currently streaming (exports add their download link to it)
+
 function addTurn() {
   const turn = document.createElement("div");
+  activeTurn = turn;
   turn.className = "turn";
   turn.innerHTML = `<div class="activity"></div><div class="thinking">Thinking…</div>`;
   messages.appendChild(turn);
@@ -631,6 +753,18 @@ function setToolResult(turn, ev) {
 // Apply the result of a viewer-side tool (called alone or as a pipeline step).
 function applyViewer(name, parsed) {
   if (!parsed || parsed.error) return;
+  // An exported file: offer it as a download link in the current answer.
+  if (name === "export" && parsed.url) {
+    const el = document.createElement("div");
+    el.className = "msg sys export-link";
+    const a = document.createElement("a");
+    a.href = parsed.url;
+    a.download = parsed.filename;
+    a.textContent = `Download ${parsed.filename}`;
+    el.append(a, ` (${parsed.rows} rows: ${parsed.columns.join(", ")})`);
+    (activeTurn?.querySelector(".thinking") ? activeTurn.querySelector(".thinking").before(el)
+      : (activeTurn || messages).appendChild(el));
+  }
   // The server resolved which solids to hide/show.
   if (name === "set_visibility") {
     if (parsed.action === "show_all") showAll();
@@ -646,6 +780,7 @@ function applyViewer(name, parsed) {
     highlightFaces(parsed.face_ids || [], parsed.label, { count: parsed.count, unit: "items" });
   }
   // Zoom the camera onto the box the server computed.
+  if (name === "wall_thickness" && parsed.url) showHeatMap(parsed);
   if (name === "focus") focusOn(parsed.center, parsed.radius, parsed.padding, parsed.face_ids, parsed.axis);
   // Similar parts: matches in a palette color, near misses in a lighter shade of it.
   if (name === "find_similar") {
@@ -664,6 +799,8 @@ function applyViewer(name, parsed) {
 
 function handleEvent(turn, ev) {
   const thinking = turn.querySelector(".thinking");
+  if (ev.type === "workflow_start") { renderWorkflowStart(turn, ev); messages.scrollTop = messages.scrollHeight; return; }
+  if (ev.type === "workflow_result") { renderWorkflowResult(turn, ev); messages.scrollTop = messages.scrollHeight; return; }
   if (ev.type === "tool") {
     addToolCall(turn, ev);
   }
@@ -687,16 +824,43 @@ function handleEvent(turn, ev) {
       const meta = document.createElement("div");
       meta.className = "meta";
       meta.textContent = `${(ev.durationMs / 1000).toFixed(1)}s` + (ev.costUsd ? ` · $${ev.costUsd.toFixed(3)}` : "");
+      if (ev.usage) {
+        // Which model answered, and where the input tokens came from (prompt cache vs new).
+        const k = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+        const u = ev.usage;
+        meta.textContent += ` · ${u.model.replace("claude-", "")} · cache read ${k(u.cacheRead)} / write ${k(u.cacheWrite)} · new ${k(u.input)} · out ${k(u.output)}`;
+        meta.title = `input ${u.input} · cache read ${u.cacheRead} · cache write ${u.cacheWrite} (1h: ${u.cacheWrite1h}) · output ${u.output}`;
+      }
       turn.appendChild(meta);
     }
   }
   messages.scrollTop = messages.scrollHeight;
 }
 
+// Read a server-sent-events response and hand each event to the turn.
+async function streamInto(turn, res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      if (chunk.startsWith("data: ")) handleEvent(turn, JSON.parse(chunk.slice(6)));
+    }
+  }
+}
+
 $("composer").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if (!text || busy) return;
+  hideWorkflowMenu();
+  if (text.startsWith("/")) return startWorkflow(text);
   $("input").value = "";
   addMsg(text, "user");
   const faces = [...selection.keys()];
@@ -714,20 +878,7 @@ $("composer").addEventListener("submit", async (e) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text, selection: faces, solids }),
     });
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) {
-        const chunk = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        if (chunk.startsWith("data: ")) handleEvent(turn, JSON.parse(chunk.slice(6)));
-      }
-    }
+    await streamInto(turn, res);
   } catch (err) {
     handleEvent(turn, { type: "error", text: `Connection error: ${err.message}` });
   } finally {
@@ -735,6 +886,272 @@ $("composer").addEventListener("submit", async (e) => {
     setBusy(false);
   }
 });
+
+// ---------- Saved workflows (macros): "/" menu, input form, deterministic run + summary ----------
+let workflowList = [];
+async function refreshWorkflows() {
+  try { workflowList = await (await fetch("/api/workflows")).json(); } catch { workflowList = []; }
+}
+refreshWorkflows();
+
+function hideWorkflowMenu() { $("workflowMenu").hidden = true; }
+
+$("input").addEventListener("input", async () => {
+  const v = $("input").value;
+  const m = /^\/([\w-]*)$/.exec(v);
+  if (!m) return hideWorkflowMenu();
+  if (v === "/") await refreshWorkflows();   // workflows may have been saved since the page loaded
+  if ($("input").value !== v) return;     // typed on while we were fetching
+  const menu = $("workflowMenu");
+  const hits = workflowList.filter((c) => c.name.startsWith(m[1]));
+  menu.innerHTML = "";
+  if (!hits.length) {
+    menu.innerHTML = `<div class="wf-empty">${workflowList.length ? "No matching workflow" : "No saved workflows yet. After a multi-step result you like, Claude will offer to save it."}</div>`;
+  }
+  for (const c of hits) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "wf-item";
+    row.innerHTML = `<b></b><span></span>`;
+    row.querySelector("b").textContent = `/${c.name}`;
+    row.querySelector("span").textContent = c.description;
+    row.onclick = () => { $("input").value = `/${c.name} `; hideWorkflowMenu(); $("input").focus(); };
+    menu.appendChild(row);
+  }
+  menu.hidden = false;
+});
+$("input").addEventListener("focus", refreshWorkflows);
+
+// "/edge-margin min_ratio=1.5 note=hi" -> { name, inputs }
+function parseCommand(text) {
+  const [head, ...rest] = text.slice(1).trim().split(/\s+/);
+  const inputs = {};
+  for (const tok of rest) {
+    const [k, ...v] = tok.split("=");
+    if (k && v.length) inputs[k] = v.join("=");
+  }
+  return { name: head, inputs };
+}
+
+async function startWorkflow(text, extraInputs = {}) {
+  const { name, inputs } = parseCommand(text);
+  Object.assign(inputs, extraInputs);
+  if (!workflowList.some((c) => c.name === name)) await refreshWorkflows();
+  if (!workflowList.some((c) => c.name === name)) {
+    addMsg(`No saved workflow named /${name}. Type / to see the saved workflows.`, "sys");
+    return;
+  }
+  setBusy(true);
+  try {
+    const res = await fetch("/api/workflows/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, inputs, solids: selectedPartIds() }),
+    });
+    if (res.status === 422) {
+      const { missing, workflow: check } = await res.json();
+      showInputForm(check, inputs, missing);
+      return;
+    }
+    if (!res.ok) {
+      addMsg((await res.json()).detail || `Could not run /${name}`, "sys");
+      return;
+    }
+    $("input").value = "";
+    $("workflowForm").hidden = true;
+    openForm = null;
+    addMsg(text, "user wf-cmd");
+    turnHasHighlighted = false;
+    const turn = addTurn();
+    await streamInto(turn, res);
+    turn.querySelector(".thinking")?.remove();
+  } catch (err) {
+    addMsg(`Connection error: ${err.message}`, "sys");
+  } finally {
+    setBusy(false);
+  }
+}
+
+// Parts the user has picked: whole solids if any are selected, otherwise the parts that the
+// selected faces belong to (clicking a face in the viewer picks its part for a workflow).
+function selectedPartIds() {
+  if (selectedSolids.size) return [...selectedSolids];
+  return [...new Set([...selection.keys()].map((f) => faceSolid.get(f)).filter(Boolean))];
+}
+
+// A form for inputs the run is missing. Defaults only appear if the workflow saved one.
+let openForm = null;   // { check, selRows: [{ inp, row }], runBtn }
+
+function showInputForm(check, given, missing) {
+  const form = $("workflowForm");
+  form.innerHTML = "";
+  const title = document.createElement("div");
+  title.className = "wf-form-title";
+  title.textContent = `/${check.name}: ${check.title || check.description}`;
+  form.appendChild(title);
+  const fields = {};
+  const selRows = [];
+  for (const inp of check.inputs) {
+    const row = document.createElement("label");
+    row.className = "wf-field";
+    const miss = missing.find((m) => m.name === inp.name);
+    if (inp.kind === "solid" || inp.kind === "solids") {
+      row.innerHTML = `<span class="n"></span><span class="sel"></span>`;
+      row.querySelector(".n").textContent = inp.name;
+      selRows.push({ inp, row });
+    } else {
+      row.innerHTML = `<span class="n"></span><input>`;
+      row.querySelector(".n").textContent = inp.name;
+      const box = row.querySelector("input");
+      box.placeholder = inp.description || inp.kind;
+      box.value = given[inp.name] ?? ("default" in inp ? inp.default : "");
+      if (inp.kind === "number") box.inputMode = "decimal";
+      if (miss) row.classList.add("missing");
+      box.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+      fields[inp.name] = box;
+    }
+    form.appendChild(row);
+  }
+  const actions = document.createElement("div");
+  actions.className = "wf-form-actions";
+  actions.innerHTML = `<button type="button" class="cancel">Cancel</button><button type="button" class="run">Run</button>`;
+  const run = () => {
+    if (actions.querySelector(".run").disabled) return;
+    // Send only what the user typed or changed: an untouched pre-filled default stays a
+    // default (and is reported as one), never an "entered" value.
+    const vals = {};
+    for (const [k, box] of Object.entries(fields)) {
+      const v = box.value.trim();
+      const inp = check.inputs.find((i) => i.name === k);
+      if (v === "" || ("default" in inp && v === String(inp.default))) continue;
+      vals[k] = v;
+    }
+    startWorkflow(`/${check.name}`, vals);
+  };
+  actions.querySelector(".cancel").onclick = () => { form.hidden = true; openForm = null; };
+  actions.querySelector(".run").onclick = run;
+  form.appendChild(actions);
+  openForm = { check, selRows, runBtn: actions.querySelector(".run") };
+  form.hidden = false;
+  refreshFormSelection();
+  Object.values(fields).find((b) => !b.value)?.focus();
+}
+
+// Keep the form's part inputs in step with what is selected, while it is open.
+function refreshFormSelection() {
+  if (!openForm || $("workflowForm").hidden) return;
+  const parts = selectedPartIds();
+  let ready = true;
+  for (const { inp, row } of openForm.selRows) {
+    const ok = inp.kind === "solid" ? parts.length === 1 : parts.length >= 1;
+    const sel = row.querySelector(".sel");
+    if (ok) {
+      sel.textContent = parts.length === 1 ? describeSolid(parts[0]) : `${parts.length} parts selected`;
+    } else if (inp.kind === "solid" && parts.length > 1) {
+      sel.textContent = `${parts.length} parts selected: select just one (${inp.description})`;
+    } else {
+      sel.textContent = `click a part in the viewer or tree (${inp.description})`;
+    }
+    sel.classList.toggle("ok", ok);
+    row.classList.toggle("missing", !ok);
+    ready &&= ok;
+  }
+  openForm.runBtn.disabled = !ready;
+}
+
+function renderWorkflowStart(turn, ev) {
+  const el = document.createElement("div");
+  el.className = "wf-head";
+  const inputs = ev.inputs.map((u) => `${u.name} = ${Array.isArray(u.value) ? u.value.length + " parts" : u.value} (${u.source})`).join(" · ");
+  el.innerHTML = `<b></b><div class="wf-inputs"></div>`;
+  el.querySelector("b").textContent = `Ran /${ev.name}${ev.title ? " · " + ev.title : ""}`;
+  el.querySelector(".wf-inputs").textContent = inputs;
+  turn.querySelector(".activity").before(el);
+}
+
+function renderWorkflowResult(turn, ev) {
+  // The step log, one expandable row per step (same look as tool calls).
+  for (const rec of ev.log) {
+    const d = document.createElement("details");
+    d.className = `tool ${rec.status === "error" ? "err" : "ok"}`;
+    const what = rec.op === "for_each" ? `for_each × ${rec.iterations}` : rec.op;
+    const warn = (rec.warnings || []).length ? ` ⚠ ${rec.warnings.join("; ")}` : "";
+    d.innerHTML = `<summary><span class="dot"></span><code></code><span class="args"></span></summary><pre class="result"></pre>`;
+    d.querySelector("code").textContent = `${rec.step}: ${what}`;
+    d.querySelector(".args").textContent = (rec.notes || []).join("; ") + warn + (rec.error ? ` ${rec.error}` : "");
+    d.querySelector(".result").textContent = JSON.stringify(rec, null, 2);
+    turn.querySelector(".activity").appendChild(d);
+  }
+  for (const v of ev.viewer || []) applyViewer(v.op, v.result);
+  // If the workflow highlighted something but did not move the camera, zoom to what it found.
+  const ops = (ev.viewer || []).map((v) => v.op);
+  if (!ops.includes("focus")) {
+    const faces = (ev.viewer || []).filter((v) => v.op === "highlight").flatMap((v) => v.result.face_ids || []);
+    if (faces.length) focusFaces(faces);
+  }
+  if (ev.table) turn.querySelector(".thinking").before(resultsTable(ev.table));
+  if (ev.error) {
+    const el = document.createElement("div");
+    el.className = "msg sys";
+    el.textContent = `Workflow stopped at step "${ev.failedStep}": ${ev.error}`;
+    turn.querySelector(".thinking").before(el);
+  }
+}
+
+// A viewing axis guessed from the mesh normals: a flat face's normals all agree (view along
+// them); a hole or boss has normals perpendicular to its axis (their cross products give it).
+function axisHint(faceIds) {
+  const ns = [];
+  for (const id of faceIds) {
+    const n = faceMeshes.get(id)?.geometry.getAttribute("normal");
+    if (!n) continue;
+    const step = Math.max(1, Math.floor(n.count / 30));
+    for (let i = 0; i < n.count; i += step) ns.push(new THREE.Vector3().fromBufferAttribute(n, i));
+  }
+  if (ns.length < 2) return null;
+  const mean = ns.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(ns.length);
+  if (mean.length() > 0.8) return mean.normalize().toArray();          // flat
+  const acc = new THREE.Vector3();
+  for (let i = 0; i < ns.length; i++) {
+    const c = new THREE.Vector3().crossVectors(ns[i], ns[(i + Math.floor(ns.length / 3)) % ns.length]);
+    if (acc.dot(c) < 0) c.negate();
+    acc.add(c);
+  }
+  return acc.length() > 1e-6 ? acc.normalize().toArray() : null;       // round
+}
+
+// Frame a set of faces using the viewer's own meshes (no server round trip).
+function focusFaces(faceIds) {
+  const box = new THREE.Box3();
+  for (const id of faceIds) {
+    const m = faceMeshes.get(id);
+    if (m) box.expandByObject(m);
+  }
+  if (box.isEmpty()) return;
+  const c = box.getCenter(new THREE.Vector3());
+  focusOn(c.toArray(), box.getSize(new THREE.Vector3()).length() / 2, 1.5, faceIds, axisHint(faceIds));
+}
+
+function resultsTable(rows) {
+  const wrap = document.createElement("div");
+  wrap.className = "wf-table";
+  if (!rows.length) {
+    wrap.textContent = "No items in the results.";
+    return wrap;
+  }
+  const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))].filter((c) => !Array.isArray(rows[0][c]) || rows[0][c].length !== 3);
+  const t = document.createElement("table");
+  const head = t.createTHead().insertRow();
+  cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; head.appendChild(th); });
+  const body = t.createTBody();
+  for (const r of rows.slice(0, 50)) {
+    const tr = body.insertRow();
+    cols.forEach((c) => { tr.insertCell().textContent = typeof r[c] === "object" ? JSON.stringify(r[c]) : r[c] ?? ""; });
+  }
+  wrap.appendChild(t);
+  if (rows.length > 50) wrap.append(`… ${rows.length - 50} more rows`);
+  return wrap;
+}
 
 let busy = false;
 function setBusy(b) {

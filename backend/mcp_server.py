@@ -22,7 +22,11 @@ def _as_tool(fn):
 
     @functools.wraps(fn)
     def tool(**kwargs):
-        return fn(model_mod.current(), **kwargs)
+        # Always answer with the real cause; a bare "Error executing tool" sends Claude probing.
+        try:
+            return fn(model_mod.current(), **kwargs)
+        except Exception as e:
+            return {"error": f"{fn.__name__} failed: {type(e).__name__}: {e}"}
 
     tool.__signature__ = sig.replace(parameters=params)
     tool.__annotations__ = {k: v for k, v in fn.__annotations__.items() if k != "model"}

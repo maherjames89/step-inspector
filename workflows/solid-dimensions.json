@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "name": "solid-dimensions",
+  "title": "Solid Dimensions",
+  "description": "Reports a solid's bounding box length, width and thickness.",
+  "inputs": [
+    {
+      "name": "solid",
+      "kind": "solid",
+      "description": "the solid to measure"
+    }
+  ],
+  "steps": [
+    {
+      "id": "sz",
+      "op": "size",
+      "args": {
+        "refs": [
+          "$inputs.solid"
+        ]
+      }
+    }
+  ],
+  "table": "$sz",
+  "created": "2026-11-23T11:09:41"
+}

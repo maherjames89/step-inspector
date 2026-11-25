@@ -18,7 +18,10 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .chat-head { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .chat-head h1 { margin: 0; font-size: 16px; }
 .file { color: var(--muted); font-size: 12px; }
-.messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.messages { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+/* Everything under the messages keeps its natural height; the message list is what shrinks
+   (and scrolls). Otherwise the workflow form got squeezed and its Run button was cut off. */
+.wf-menu, .wf-form, .chips, .composer { flex: none; }
 .msg { max-width: 88%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Wide content in the chat (tables, code, long tool arguments) must never widen the layout:
    a widened grid track resizes the 3D canvas far past the visible viewer. */
@@ -69,6 +72,36 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .chips:not([hidden]) + .composer { border-top: 0; }
 .msg.user-ctx { align-self: flex-end; margin-top: -6px; padding: 0 4px; font-size: 11px; color: var(--muted); }
 .viewer canvas { cursor: pointer; }
+/* Saved workflows (macros) */
+.wf-menu, .wf-form { margin: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  font-size: 13px; overflow: hidden; }
+.wf-menu { max-height: 220px; overflow-y: auto; }
+.wf-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 6px 10px;
+  border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.wf-item:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.wf-item span, .wf-empty { color: var(--muted); font-size: 12px; }
+.wf-empty { padding: 8px 10px; }
+.wf-form { padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; margin-top: 8px;
+  max-height: 34vh; overflow-y: auto; }
+.chat { overflow: hidden; }
+.wf-field .sel.ok { color: var(--text); }
+.wf-form-title { font-weight: 600; }
+.wf-field { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; }
+.wf-field .n { font-family: ui-monospace, monospace; font-size: 12px; }
+.wf-field input { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; min-width: 0; }
+.wf-field .sel { color: var(--muted); font-size: 12px; }
+.wf-field.missing .n { color: var(--accent); font-weight: 600; }
+.wf-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.wf-form-actions button { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.wf-form-actions .run { background: var(--accent); border-color: var(--accent); color: #fff; }
+.wf-form-actions .run:disabled { opacity: 0.45; cursor: default; }
+.export-link a { color: var(--accent); font-weight: 600; }
+.msg.wf-cmd { font-family: ui-monospace, monospace; }
+.wf-head { font-size: 13px; }
+.wf-inputs { color: var(--muted); font-size: 12px; }
+.wf-table { font-size: 12px; overflow-x: auto; max-width: 100%; color: var(--muted); }
+.wf-table table { border-collapse: collapse; color: var(--text); }
+.wf-table th, .wf-table td { border: 1px solid var(--line); padding: 3px 7px; text-align: left; white-space: nowrap; }
 .tree { position: absolute; top: 12px; left: 12px; width: 290px; max-height: calc(100% - 64px); display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; overflow: hidden; }
 .tree-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -108,10 +141,24 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .legend-row { display: flex; align-items: center; gap: 6px; }
 .legend .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .legend .clear { align-self: flex-end; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; padding: 0; }
+.heat-legend { top: auto; bottom: 12px; min-width: 150px; }
+.heat-legend .legend-row { font-variant-numeric: tabular-nums; }
+.heat-legend .swatch { width: 18px; height: 12px; border-radius: 2px; }
+.heat-head { display: flex; justify-content: space-between; gap: 10px; font-weight: 600; }
+.heat-sub { color: var(--muted); font-size: 11px; margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.heat-tip { position: absolute; pointer-events: none; padding: 2px 6px; border-radius: 4px; font-size: 12px;
+  background: var(--panel); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.heat-tip[hidden] { display: none; }
 .drop-overlay { position: fixed; inset: 0; display: none; place-items: center; font-size: 20px;
   background: color-mix(in srgb, var(--accent) 18%, transparent); border: 3px dashed var(--accent); color: var(--text); pointer-events: none; }
 body.dragging .drop-overlay { display: grid; }
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 55vh 45vh; }
   .chat { order: 2; border-right: 0; border-top: 1px solid var(--line); }
+  /* The chat area is short here: compact header and composer, and a form that scrolls. */
+  .chat-head { padding: 6px 12px; display: flex; align-items: baseline; gap: 8px; }
+  .chat-head h1 { font-size: 14px; }
+  .composer { padding: 8px 12px; }
+  .chips { padding-top: 6px; }
+  .wf-form { max-height: 20vh; }
 }

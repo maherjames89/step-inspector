@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "name": "hole-diameters",
+  "title": "Hole Diameters Report",
+  "description": "Lists every hole on a solid with its diameter and centre position, exports the table as CSV, and highlights the holes.",
+  "inputs": [
+    {
+      "name": "part",
+      "kind": "solid",
+      "description": "The plate or part to list holes for"
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.part",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "csv",
+      "op": "export",
+      "args": {
+        "items": "$holes",
+        "filename": "hole_diameters",
+        "format": "csv"
+      }
+    },
+    {
+      "id": "show",
+      "op": "highlight",
+      "args": {
+        "refs": "$holes.ref",
+        "label": "Holes (diameter & centre)"
+      }
+    }
+  ],
+  "table": "$holes",
+  "created": "2026-11-24T20:24:15"
+}

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "name": "hole-table",
+  "title": "Hole Table Export",
+  "description": "Lists every hole in a plate with its diameter and centre x/y, and exports the table to CSV.",
+  "inputs": [
+    {
+      "name": "part",
+      "kind": "solid",
+      "description": "The plate (or part) whose holes to list"
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.part",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "table",
+      "for_each": "$holes",
+      "steps": [],
+      "collect": {
+        "ref": "$item.ref",
+        "diameter": "$item.diameter",
+        "x": "$item.center.0",
+        "y": "$item.center.1"
+      }
+    },
+    {
+      "id": "exported",
+      "op": "export",
+      "args": {
+        "items": "$table",
+        "filename": "hole_table",
+        "format": "csv"
+      }
+    },
+    {
+      "id": "shown",
+      "op": "highlight",
+      "args": {
+        "refs": "$table.ref",
+        "label": "holes"
+      }
+    }
+  ],
+  "table": "$table",
+  "created": "2026-11-23T10:58:29"
+}

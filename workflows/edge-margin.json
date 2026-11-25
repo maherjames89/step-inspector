@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "name": "edge-margin",
+  "title": "Hole Edge Margin Check",
+  "description": "Checks the edge margin of every hole in a part against a multiple of its diameter (default 2D) and flags any holes that fail.",
+  "inputs": [
+    {
+      "name": "solid",
+      "kind": "solid",
+      "description": "Solid to check holes on"
+    },
+    {
+      "name": "multiplier",
+      "kind": "number",
+      "description": "Minimum required margin as a multiple of hole diameter",
+      "default": 2
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.solid",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "rows",
+      "for_each": "$holes",
+      "steps": [
+        {
+          "id": "planes",
+          "op": "adjacent",
+          "args": {
+            "ref": "$item.ref",
+            "surface_type": "plane"
+          }
+        },
+        {
+          "id": "outline",
+          "op": "get_edges",
+          "args": {
+            "of": "$planes.ref",
+            "boundary": "outer"
+          }
+        },
+        {
+          "id": "d",
+          "op": "distance",
+          "args": {
+            "a": "$item.ref",
+            "b": "$outline.ref"
+          }
+        }
+      ],
+      "collect": {
+        "ref": "$item.ref",
+        "diameter": "$item.diameter",
+        "margin": "$d.min",
+        "multiplier": "$inputs.multiplier"
+      }
+    },
+    {
+      "id": "low",
+      "op": "filter_items",
+      "args": {
+        "items": "$rows",
+        "condition": "margin < multiplier * diameter"
+      }
+    },
+    {
+      "id": "show",
+      "op": "highlight",
+      "args": {
+        "refs": "$low.kept.ref",
+        "label": "${low.count} holes under margin"
+      }
+    }
+  ],
+  "table": "$low.kept",
+  "created": "2026-11-22T16:38:31"
+}

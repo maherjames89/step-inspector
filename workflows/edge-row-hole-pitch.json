@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "name": "edge-row-hole-pitch",
+  "title": "Hole rows: edge distance and pitch",
+  "description": "Groups a part's holes into straight rows (any orientation) and, per row, reports the true centre-to-centre pitch and the smallest edge distance as multiples of hole diameter, failing rows under the given limits.",
+  "inputs": [
+    {
+      "name": "solid",
+      "kind": "solid",
+      "description": "the plate whose hole rows to check"
+    },
+    {
+      "name": "row_tolerance",
+      "kind": "number",
+      "description": "how far (mm) a hole centre may sit off its row line"
+    },
+    {
+      "name": "min_edge_ratio",
+      "kind": "number",
+      "description": "minimum edge distance / hole diameter (e.g. 2)"
+    },
+    {
+      "name": "min_pitch_ratio",
+      "kind": "number",
+      "description": "minimum centre-to-centre pitch / hole diameter (e.g. 4)"
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.solid",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "lines",
+      "op": "group_by_line",
+      "args": {
+        "refs": "$holes.ref",
+        "tolerance": "$inputs.row_tolerance"
+      }
+    },
+    {
+      "id": "report",
+      "for_each": "$lines.rows",
+      "steps": [
+        {
+          "id": "g",
+          "op": "gaps",
+          "args": {
+            "refs": "$item.members"
+          }
+        },
+        {
+          "id": "pr",
+          "op": "rank",
+          "args": {
+            "items": "$g.pairs",
+            "by": "distance / max(diameter_a, diameter_b)",
+            "order": "asc",
+            "top": 1
+          }
+        },
+        {
+          "id": "em",
+          "for_each": "$item.members",
+          "as": "hole",
+          "steps": [
+            {
+              "id": "sz",
+              "op": "size",
+              "args": {
+                "refs": "$hole"
+              }
+            },
+            {
+              "id": "planes",
+              "op": "adjacent",
+              "args": {
+                "ref": "$hole",
+                "surface_type": "plane"
+              }
+            },
+            {
+              "id": "outline",
+              "op": "get_edges",
+              "args": {
+                "of": "$planes.ref",
+                "boundary": "outer"
+              }
+            },
+            {
+              "id": "d",
+              "op": "distance",
+              "args": {
+                "a": "$hole",
+                "b": "$outline.ref"
+              }
+            }
+          ],
+          "collect": {
+            "ref": "$hole",
+            "diameter": "$sz.0.diameter",
+            "margin": "$d.min"
+          }
+        },
+        {
+          "id": "er",
+          "op": "rank",
+          "args": {
+            "items": "$em",
+            "by": "margin / diameter",
+            "order": "asc",
+            "top": 1
+          }
+        },
+        {
+          "id": "emin",
+          "op": "compute",
+          "args": {
+            "expression": "min(m)",
+            "variables": {
+              "m": "$em.margin"
+            }
+          }
+        }
+      ],
+      "collect": {
+        "row": "$item.row",
+        "holes": "$item.count",
+        "members": "$item.members",
+        "min_pitch": "$g.min",
+        "max_pitch": "$g.max",
+        "pitch_ratio": "$pr.ranked.0.value",
+        "min_edge": "$emin.result",
+        "edge_ratio": "$er.ranked.0.value",
+        "worst_edge_hole": "$er.ranked.0.ref"
+      }
+    },
+    {
+      "id": "fails",
+      "op": "filter_items",
+      "args": {
+        "items": "$report",
+        "condition": "edge_ratio < ${inputs.min_edge_ratio} or pitch_ratio < ${inputs.min_pitch_ratio}"
+      }
+    },
+    {
+      "id": "show",
+      "op": "highlight",
+      "args": {
+        "refs": "$fails.kept.members",
+        "label": "${fails.count} rows failing edge or pitch"
+      }
+    }
+  ],
+  "table": "$report",
+  "created": "2026-11-23T10:51:26"
+}

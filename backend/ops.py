@@ -3,12 +3,13 @@
 Each operation is a plain function `op(model, **params) -> JSON-serializable`, registered in
 OPS by name. Callers:
   - mcp_server.py exposes each one to Claude as a tool (the model argument is filled in),
-  - the workflow runner (saved checks) calls them directly, with no model in the loop.
+  - the workflow runner (saved workflows) calls them directly, with no model in the loop.
 Docstrings are written for Claude: they become the tool descriptions.
 Keep operations generic (select, measure, relate, aggregate, show); domain workflows such as
 "fastener pitch" are compositions of them, not operations of their own.
 """
 
+import json
 import re
 
 import geometry as g
@@ -48,26 +49,112 @@ def _match(solids, solid_ids, name_contains):
 @op
 def get_model_summary(model) -> dict:
     """Overview of the loaded STEP model: solid and face counts, overall bounding box
-    dimensions, total volume and surface area, and how many faces of each surface type.
-    All lengths are in millimetres. Call this first."""
+    dimensions, total volume and surface area, how many faces of each surface type, a mean
+    wall estimate, and the main flat levels. All lengths are in millimetres. Call this first.
+    structure states how the flat faces relate (plate thickness between the main faces, faces
+    standing proud or recessed). The envelope is the overall extents, not a wall thickness.
+    curved_faces says where each curved surface type sits. mean_wall_estimate_mm is
+    2 x volume / area: close to the typical thickness of plate- and shell-like parts.
+    flat_levels groups the larger planar faces by direction and offset along it (e.g. a
+    plate's bottom, top, pocket floors and pad tops), largest area first. Surface types alone
+    don't say what a face is (B-spline faces can be ramps, blends or fillets): check with
+    get_features / adjacent / size before naming it, or say you have not checked."""
     bb = model.bbox
     vol, com = g.volume_props(model.shape)
+    area = g.area(model.shape)
     types: dict = {}
+    extent: dict = {}
     for f in model.faces:
         t = g.surface_type(f)
         types[t] = types.get(t, 0) + 1
+        if t != "plane":
+            b = g.bounding_box(f)
+            lo, hi = extent.get(t, (np.full(3, np.inf), np.full(3, -np.inf)))
+            extent[t] = (np.minimum(lo, b["min"]), np.maximum(hi, b["max"]))
+    levels = _flat_levels(model)
+    # Where the curved faces sit, e.g. "bspline: 32 faces, z 3.0..6.0" (between two levels).
+    curved = {t: {"faces": types[t], "spans": {a: [g._r(lo[k]), g._r(hi[k])] for k, a in enumerate("xyz")}}
+              for t, (lo, hi) in extent.items()}
+    structure = [f"{lv['at']} ({lv.get('facing', '')}): {lv['note']}" for lv in levels if "at" in lv]
     return {
         "file": model.name,
         "units": "mm",
         "solids": len(model.solids),
         "faces": len(model.faces),
-        "bounding_box": {"min": [g._r(x) for x in bb["min"]], "max": [g._r(x) for x in bb["max"]],
-                         "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])]},
+        # Plain statements first: what the flat faces say about the part's build-up.
+        "structure": structure,
+        "mean_wall_estimate_mm": g._r(2 * vol / area) if vol > 0 else None,
+        "envelope": {"note": "overall extents including any raised features; NOT a wall thickness",
+                     "min": [g._r(x) for x in bb["min"]], "max": [g._r(x) for x in bb["max"]],
+                     "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])]},
         "volume_mm3": g._r(vol),
-        "surface_area_mm2": g._r(g.area(model.shape)),
+        "surface_area_mm2": g._r(area),
         "center_of_mass": g._vec(com),
         "face_types": types,
+        "curved_faces": curved,
+        "flat_levels": levels,
     }
+
+
+def _flat_levels(model, top=8):
+    """Planar faces grouped by (normal, offset along it): the levels a part is built from."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Plane
+    from OCP.TopAbs import TopAbs_REVERSED
+    total = g.area(model.shape) or 1.0
+    groups: dict = {}
+    for i, f in enumerate(model.faces, 1):
+        s = BRepAdaptor_Surface(f)
+        if s.GetType() != GeomAbs_Plane:
+            continue
+        pl = s.Plane()
+        d, o = pl.Axis().Direction(), pl.Location()
+        n = np.array([d.X(), d.Y(), d.Z()])
+        if f.Orientation() == TopAbs_REVERSED:
+            n = -n
+        off = float(np.dot(n, [o.X(), o.Y(), o.Z()]))
+        key = (tuple(np.round(n, 3)), round(off, 2))
+        a = g.area(f)
+        grp = groups.setdefault(key, {"normal": [float(x) + 0.0 for x in np.round(n, 3)],
+                                      "offset": round(off, 3), "faces": 0, "area_mm2": 0.0})
+        grp["faces"] += 1
+        grp["area_mm2"] += a
+        b = g.bounding_box(f)
+        dims = sorted((np.array(b["max"]) - np.array(b["min"])).tolist(), reverse=True)[:2]
+        grp.setdefault("_sizes", []).append(dims)
+    out = sorted(groups.values(), key=lambda r: -r["area_mm2"])
+    out = [r for r in out if r["area_mm2"] >= 0.01 * total][:top]
+    for r in out:
+        r["area_mm2"] = round(r["area_mm2"], 1)
+        n = np.array(r["normal"])
+        k = int(np.argmax(np.abs(n)))
+        if abs(n[k]) > 0.999:           # axis-aligned: say where it is, and which way it faces
+            r["at"] = f"{'xyz'[k]}={round(r['offset'] * n[k], 3) + 0.0}"
+            r["facing"] = ("+" if n[k] > 0 else "-") + "xyz"[k]
+    # Spell out how the levels relate, so nobody has to work it out: the largest face of each
+    # direction is "main"; other levels facing the same way are raised or recessed from it.
+    main = {}
+    for r in out:
+        main.setdefault(tuple(r["normal"]), r)
+    for r in out:
+        m = main[tuple(r["normal"])]
+        if r is m:
+            opp = main.get(tuple(-np.array(r["normal"]) + 0.0))
+            if opp is not None:
+                gap = round(r["offset"] + opp["offset"], 3)
+                r["note"] = f"main face; {abs(gap)} mm from the main face on the opposite side"
+            else:
+                r["note"] = "main face in this direction"
+        else:
+            d = round(r["offset"] - m["offset"], 3)
+            where = (f"standing {abs(d)} mm proud of" if d > 0 else f"recessed {abs(d)} mm into the part from")
+            sz = np.median(np.array(r["_sizes"]), axis=0)
+            each = f"each about {g._r(sz[0])} x {g._r(sz[1])} mm"
+            count = f"{r['faces']} separate faces, {each}" if r["faces"] > 1 else f"1 face, about {g._r(sz[0])} x {g._r(sz[1])} mm"
+            r["note"] = f"{where} the main {r.get('facing', 'parallel')} face ({count}, {r['area_mm2']} mm2 in total)"
+    for r in out:
+        r.pop("_sizes", None)
+    return out
 
 
 @op
@@ -247,11 +334,24 @@ def _resolve(model, ref):
     raise ValueError(f"Unknown reference {ref!r}. Use solid:N, face:N, edge:N, feature:S.N or [x,y,z].")
 
 
+def _is_point(x):
+    return (isinstance(x, (list, tuple)) and len(x) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in x))
+
+
+def _flatten(refs):
+    """Nested lists of refs (e.g. the members of several rows) become one flat list."""
+    for r in refs:
+        if isinstance(r, (list, tuple)) and not _is_point(r):
+            yield from _flatten(r)
+        else:
+            yield r
+
+
 def _refs(model, refs):
-    if isinstance(refs, (str, dict)) or (isinstance(refs, (list, tuple)) and len(refs) == 3
-                                          and all(isinstance(x, (int, float)) for x in refs)):
+    if isinstance(refs, (str, dict)) or _is_point(refs):
         refs = [refs]
-    return [_resolve(model, r) for r in refs]
+    return [_resolve(model, r) for r in _flatten(refs)]
 
 
 def _props(shape, kind):
@@ -519,6 +619,115 @@ def angle(model, a: str, b: str) -> dict:
     return {"a": a, "b": b, "angle": g._r(deg, 2), "acute": g._r(min(deg, 180 - deg), 2)}
 
 
+def _axis_vector(model, direction):
+    """A unit direction from "x"/"y"/"z", a 3-vector, or a ref with a direction."""
+    if direction is None or direction == "":
+        return None
+    if isinstance(direction, str) and direction.lower() in ("x", "y", "z"):
+        v = np.zeros(3)
+        v["xyz".index(direction.lower())] = 1.0
+        return v
+    if _is_point(direction):
+        v = np.asarray(direction, dtype=float)
+    else:
+        v = _direction(model, _resolve(model, direction))
+    return v / np.linalg.norm(v)
+
+
+def _principal(points):
+    """Unit direction of best fit through points (first principal axis)."""
+    c = points - points.mean(axis=0)
+    _, _, vt = np.linalg.svd(c, full_matrices=False)
+    return vt[0]
+
+
+@op
+def group_by_line(model, refs: list, tolerance: float = 1.0, direction: str | list | None = None,
+                  min_count: int = 2) -> dict:
+    """Group items (usually holes, by their centres) into straight rows, in any orientation.
+    Longest rows are found first, so on a grid the full rows win over columns and diagonals;
+    pass direction ("x", "y", "z", a vector, or a straight edge / face / feature ref) to only
+    accept rows parallel to it (e.g. along a plate's long edge). tolerance: how far (mm) a
+    centre may sit off the row's line. Each row lists its members ordered along it, its
+    direction and length; items in no row of at least min_count go to "unassigned"."""
+    items = _refs(model, refs)
+    pts = np.array([_center_point(r) for r in items]) if items else np.zeros((0, 3))
+    want = _axis_vector(model, direction)
+    cos_ok = math.cos(math.radians(5))
+    remaining = list(range(len(items)))
+    rows = []
+    while len(remaining) >= max(min_count, 2):
+        P = pts[remaining]
+        best = None                                          # (count, -residual, i, j)
+        for a in range(len(P)):
+            D = P - P[a]
+            n = np.linalg.norm(D, axis=1)
+            valid = n > 1e-9
+            dirs = np.zeros_like(D)
+            dirs[valid] = D[valid] / n[valid, None]
+            if want is not None:
+                valid &= np.abs(dirs @ want) >= cos_ok
+            if not valid.any():
+                continue
+            # distance of every remaining point from the line through P[a] along each dirs[b]
+            perp = np.linalg.norm(np.cross(D[None, :, :], dirs[:, None, :]), axis=2)
+            inl = perp <= tolerance
+            counts = np.where(valid, inl.sum(axis=1), 0)
+            b = int(np.argmax(counts))
+            cand = (int(counts[b]), -float(np.where(inl[b], perp[b], 0).sum()), a, b)
+            if best is None or cand[:2] > best[:2]:
+                best = cand
+        if best is None or best[0] < min_count:
+            break
+        _, _, a, b = best
+        D = P - P[a]
+        d = D[b] / np.linalg.norm(D[b])
+        members = [remaining[k] for k in np.where(np.linalg.norm(np.cross(D, d), axis=1) <= tolerance)[0]]
+        mp = pts[members]
+        d = _principal(mp) if len(members) > 2 else d
+        if want is not None and np.dot(d, want) < 0:
+            d = -d
+        elif want is None and d[np.argmax(np.abs(d))] < 0:     # consistent sign: largest comp +
+            d = -d
+        order = sorted(members, key=lambda k: float(np.dot(pts[k], d)))
+        proj = [float(np.dot(pts[k], d)) for k in order]
+        rows.append({"row": len(rows) + 1, "count": len(order), "direction": _clean(d),
+                     "members": [items[k]["ref"] for k in order],
+                     "length": g._r(proj[-1] - proj[0]),
+                     "center": _clean(pts[order].mean(axis=0))})
+        remaining = [k for k in remaining if k not in set(members)]
+    sizes = sorted({r["count"] for r in rows}, reverse=True)
+    return {"rows": rows, "count": len(rows), "unassigned": [items[k]["ref"] for k in remaining],
+            "notes": [f"{len(rows)} rows ({', '.join(str(x) for x in sizes)} items), "
+                      f"{len(remaining)} unassigned"]}
+
+
+@op
+def gaps(model, refs: list) -> dict:
+    """Spacing between neighbours along a row: orders the items along their best-fit line and
+    returns the true centre-to-centre distance of each neighbouring pair (with both diameters
+    for holes, so "distance / max(diameter_a, diameter_b)" gives pitch in D), plus min, max
+    and mean. Typical use: pitch of each row from group_by_line (refs = a row's members)."""
+    items = _refs(model, refs)
+    if len(items) < 2:
+        return {"count": len(items), "pairs": [], "min": None, "max": None, "mean": None,
+                "notes": ["fewer than 2 items: no gaps"]}
+    pts = np.array([_center_point(r) for r in items])
+    d = _principal(pts)
+    order = sorted(range(len(items)), key=lambda k: float(np.dot(pts[k], d)))
+    pairs = []
+    for k1, k2 in zip(order, order[1:]):
+        row = {"a": items[k1]["ref"], "b": items[k2]["ref"],
+               "distance": g._r(float(np.linalg.norm(pts[k2] - pts[k1])))}
+        for key, k in (("diameter_a", k1), ("diameter_b", k2)):
+            if "feature" in items[k]:
+                row[key] = items[k]["feature"]["diameter"]
+        pairs.append(row)
+    vals = [p["distance"] for p in pairs]
+    return {"count": len(items), "pairs": pairs, "min": min(vals), "max": max(vals),
+            "mean": g._r(sum(vals) / len(vals)), "direction": _clean(d)}
+
+
 # --------------------------------------------------------------------------- relate
 
 @op
@@ -651,7 +860,8 @@ def filter_items(model, items: list, condition: str) -> dict:
                 kept.append(it)
         except (ValueError, SyntaxError, TypeError) as e:
             return {"error": f"{e} (item {it})"}
-    return {"condition": condition, "kept": kept, "count": len(kept), "of": len(items)}
+    return {"condition": condition, "kept": kept, "count": len(kept), "of": len(items),
+            "notes": [f"{len(kept)} of {len(items)} items meet {condition}"]}
 
 
 @op
@@ -681,7 +891,9 @@ def rank(model, items: list, by: str, order: str = "asc", top: int = 0) -> dict:
     ties = sum(1 for x in ranked if x["rank"] == 1)
     if top:
         ranked = ranked[:top]
-    return {"by": by, "order": order, "count": len(scored), "ties_at_top": ties, "ranked": ranked}
+    note = f"{ties} items tied for first by {by}" if ties > 1 else f"first by {by}: {ranked[0]['value'] if ranked else None}"
+    return {"by": by, "order": order, "count": len(scored), "ties_at_top": ties, "ranked": ranked,
+            "notes": [note]}
 
 
 # --------------------------------------------------------------------------- show
@@ -725,7 +937,11 @@ def focus(model, refs: list | str = "model", padding: float = 1.5) -> dict:
         face_ids = sorted({i for r in resolved for i in r["face_ids"]})
         axes = [r["axis"] for r in resolved if "axis" in r]
     lo, hi = np.array(bb["min"]), np.array(bb["max"])
-    out = {"center": _clean((lo + hi) / 2), "radius": _clean(np.linalg.norm(hi - lo) / 2),
+    # Never zoom in so far that the surroundings vanish (a single hole would fill the screen):
+    # frame at least 8% of the whole model's size.
+    mlo, mhi = np.array(model.bbox["min"]), np.array(model.bbox["max"])
+    radius = max(np.linalg.norm(hi - lo) / 2, 0.08 * np.linalg.norm(mhi - mlo) / 2)
+    out = {"center": _clean((lo + hi) / 2), "radius": _clean(radius),
            "padding": padding, "count": count}
     if refs != "model" and refs != ["model"]:
         # The viewer uses these to pick an unobstructed angle: look along a hole's axis, and
@@ -736,10 +952,99 @@ def focus(model, refs: list | str = "model", padding: float = 1.5) -> dict:
     return out
 
 
+@op
+def wall_thickness(model, of: str, thin_below: float = 0.0, bands: int = 8) -> dict:
+    """Wall-thickness heat map of one solid: measures the thickness all over its surface (a ray
+    straight in from each point to the far side) and shows it in the viewer as coloured bands
+    with a legend. Returns stats only: min/max/typical, the share of surface area in each band,
+    the thinnest faces, and thin_regions: located patches thinner than thin_below (default 95%
+    of the typical wall) with centre, size and box, largest first. With thin_below in mm it also
+    reports the total area and faces thinner than that. To show a region, focus on its box
+    corners; don't highlight whole faces (the heat map already shows where).
+    Side faces and hole walls take the thickness of the wall they belong to. On sloped faces
+    the value is along the face normal (a ramp at 11 deg reads ~2% high)."""
+    import time as _time
+    from pathlib import Path
+    import thickness as th
+    r = _resolve(model, of)
+    if r["kind"] != "solid":
+        return {"error": "wall_thickness works on one solid: pass solid:N"}
+    sid = int(r["ref"].split(":")[1])
+    t = th.compute(model, model.solid(sid))
+    v, a = t["values"], t["areas"]
+    total = float(a.sum())
+    lo, hi = float(v.min()), float(v.max())
+    n = max(1, min(int(bands), 12))
+    edges = np.linspace(lo, hi, n + 1) if hi - lo > 1e-6 else np.array([lo, lo + 1e-6])
+    idx = np.clip(np.searchsorted(edges, v, side="right") - 1, 0, len(edges) - 2)
+    band_rows = [{"from": round(float(edges[i]), 3), "to": round(float(edges[i + 1]), 3),
+                  "area_pct": round(float(a[idx == i].sum()) / total * 100, 2)}
+                 for i in range(len(edges) - 1)]
+    faces = sorted(t["faces"], key=lambda f: f["min"])
+    thinnest = [{"ref": f"face:{f['face_id']}", "min": round(f["min"], 3), "mean": round(f["mean"], 3)}
+                for f in faces[:5]]
+    name = f"thickness-solid{sid}-{_time.strftime('%Y%m%d-%H%M%S')}.json"
+    out_dir = Path(__file__).resolve().parent / ".work" / "thickness"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / name).write_text(json.dumps({"solid_id": sid, "min": lo, "max": hi, "edges": edges.tolist(),
+                                            "faces": t["faces"]}))
+    for old in sorted(out_dir.glob(f"thickness-solid{sid}-*.json"))[:-3]:
+        old.unlink()
+    area_avg = float(np.average(v, weights=a))
+    out = {"solid": r["ref"], "url": f"/api/thickness/{name}", "min": round(lo, 3),
+           "max": round(hi, 3), "typical": round(t["typical"], 3), "mean": round(area_avg, 3),
+           "min_at": t["min_at"], "min_face": f"face:{t['min_face']}", "bands": band_rows,
+           "thinnest_faces": thinnest, "samples": t["samples"], "spacing_mm": round(t["spacing"], 2),
+           "notes": [f"thickness {lo:.2f}-{hi:.2f} mm over {t['samples']} samples"]}
+    # Where the thin spots are: patches below thin_below, or below 95% of the typical wall.
+    limit = thin_below if thin_below > 0 else 0.95 * t["typical"]
+    out["thin_regions"] = {"below": round(limit, 3), "regions": th.regions(t, limit)}
+    if thin_below > 0:
+        sel = v < thin_below
+        out["thin_below"] = {"limit": thin_below, "area_mm2": round(float(a[sel].sum()), 1),
+                             "area_pct": round(float(a[sel].sum()) / total * 100, 2),
+                             "faces": [f"face:{f['face_id']}" for f in faces if f["min"] < thin_below][:50]}
+    return out
+
+
+@op
+def export(model, items: list, format: str = "csv", filename: str = "results") -> dict:
+    """Export a table (a list of records, e.g. holes with positions and diameters) to a CSV or
+    JSON file the user can download from the chat. Use it when the user wants data out of the
+    app, and as the last step of extraction workflows. List fields (e.g. center) are written as
+    their JSON text. Returns the file name, row count and columns, not the contents."""
+    import csv
+    import io
+    import re as _re
+    import time as _time
+    from pathlib import Path
+    fmt = format.lower()
+    if fmt not in ("csv", "json"):
+        return {"error": 'format must be "csv" or "json"'}
+    rows = [r if isinstance(r, dict) else {"value": r} for r in items]
+    cols = list(dict.fromkeys(k for r in rows for k in r))
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in r.items()})
+        text = buf.getvalue()
+    else:
+        text = json.dumps(rows, indent=2)
+    stem = _re.sub(r"[^A-Za-z0-9_-]+", "-", filename).strip("-") or "results"
+    name = f"{stem}-{_time.strftime('%Y%m%d-%H%M%S')}.{fmt}"
+    out_dir = Path(__file__).resolve().parent / ".work" / "exports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / name).write_text(text)
+    return {"filename": name, "url": f"/api/exports/{name}", "format": fmt, "rows": len(rows),
+            "columns": cols, "notes": [f"exported {len(rows)} rows to {name}"]}
+
+
 # --------------------------------------------------------------------------- pipelines
 
 @op
-def run_pipeline(model, steps: list, version: int = 1) -> dict:
+def run_pipeline(model, steps: list, outputs: list[str] | None = None, version: int = 1) -> dict:
     """Run a series of the other tools in ONE call, feeding each step's output into later
     steps. Use it once you know the steps (a measurement or check you can plan ahead); use the
     single tools while still exploring. Saves round trips, and the same format is what gets
@@ -765,10 +1070,77 @@ def run_pipeline(model, steps: list, version: int = 1) -> dict:
        {"id": "low", "op": "filter_items", "args": {"items": "$rows", "condition": "margin / diameter < 2"}},
        {"id": "show", "op": "highlight", "args": {"refs": "$low.kept.ref", "label": "${low.count} holes under 2D"}}]
 
-    Returns every step's output under "results" (on failure: the outputs so far, the error and
-    the failed step id, so you can fix and resend). Highlight / visibility / similarity steps
-    update the viewer just as when called on their own."""
+    Returns a compact "log" (one line per step: count, samples, min/max of numeric fields) and
+    the full output of the LAST top-level step only, under "result". To see other steps in full,
+    name them in outputs=["rows", "low"]; avoid asking for big intermediate lists you do not
+    need: every byte returned is re-read on each later call. On failure: the error, the failed
+    step id and the log so far. Highlight / visibility / similarity / focus steps update the
+    viewer just as when called on their own."""
     import pipeline
     if version != pipeline.VERSION:
         return {"error": f"Unsupported pipeline version {version}; this runner speaks {pipeline.VERSION}."}
-    return pipeline.run(model, steps, OPS)
+    run = pipeline.run(model, steps, OPS)
+    top_ids = [s.get("id") for s in steps if s.get("id")]
+    out = {"log": run["log"], "viewer": run["viewer"]}
+    if "error" in run:
+        out.update(error=run["error"], failed_step=run["failed_step"])
+    elif top_ids:
+        out["result"] = {"step": top_ids[-1], "output": run["results"].get(top_ids[-1])}
+    wanted = [o for o in (outputs or []) if o in run["results"]]
+    if wanted:
+        out["outputs"] = {o: run["results"][o] for o in wanted}
+    out["calls"] = run.get("calls")
+    return out
+
+
+# --------------------------------------------------------------------------- saved workflows
+
+@op
+def save_workflow(model, name: str, title: str, description: str, inputs: list, steps: list,
+                  test_inputs: dict, table: str = "") -> dict:
+    """Save a reusable workflow (a macro: a check, an extraction, a report, a view setup...),
+    ONLY after the user explicitly said yes to saving it and has answered, for every number,
+    whether to keep it as a default or make it required.
+
+    name: lowercase-with-dashes (it becomes the /command). description: one plain sentence.
+    inputs: [{"name", "kind": "solid" | "solids" | "number" | "text", "description",
+              "default": value  <- include ONLY if the user chose to keep this value as default}].
+    Selections (solid/solids) never get defaults. Anything the user did not answer is required.
+    steps: a run_pipeline step list that uses "$inputs.<name>" wherever a value comes from the
+    user: never fixed refs like solid:309 (numbering changes between files), never numbers the
+    user did not agree to keep. table (optional): what to show as the results table, e.g.
+    "$low.kept"; default is the last list of records.
+    test_inputs: values for every input from the run the user approved (solid refs included);
+    the workflow is replayed with them and only saved if it runs cleanly. Show the user the
+    replay result and confirm it matches what they approved."""
+    import pipeline
+    import workflows
+    wf = {"name": name, "title": title, "description": description, "inputs": inputs,
+          "steps": steps}
+    if table:
+        wf["table"] = table
+    problems = workflows.validate(wf)
+    if problems:
+        return {"error": "Workflow not saved: " + "; ".join(problems)}
+    missing = [i["name"] for i in inputs if i["name"] not in test_inputs]
+    if missing:
+        return {"error": f"Workflow not saved: test_inputs is missing {missing}."}
+    replay = pipeline.run(model, steps, OPS, inputs=test_inputs)
+    if "error" in replay:
+        return {"error": f"Workflow not saved: replay failed at step {replay['failed_step']!r}: "
+                         f"{replay['error']}", "log": replay["log"]}
+    workflows.save(wf)
+    return {"saved": name, "command": f"/{name}",
+            "inputs": [{"name": i["name"], "required": "default" not in i,
+                        **({"default": i["default"]} if "default" in i else {})} for i in inputs],
+            "replay_log": replay["log"]}
+
+
+@op
+def list_workflows(model) -> list:
+    """Saved workflows the user can run with /name: name, title, description and inputs (with
+    defaults where the user chose to keep them)."""
+    import workflows
+    return workflows.list_all()
+
+
