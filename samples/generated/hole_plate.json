@@ -1,0 +1,438 @@
+{
+  "file": "hole_plate.step",
+  "units": "mm",
+  "plate": {
+    "length": 300.0,
+    "width": 150.0,
+    "thickness": 5.0
+  },
+  "hole_diameter": 6.0,
+  "holes": 50,
+  "columns_x": [
+    20,
+    48,
+    76,
+    96.0,
+    132,
+    160,
+    188,
+    216,
+    236.0,
+    290.0
+  ],
+  "rows_y": [
+    9.0,
+    50,
+    75,
+    92.0,
+    125
+  ],
+  "expected": {
+    "edge_under_2D": 14,
+    "pitch_under_4D": 32,
+    "min_edge": 9.0,
+    "min_pitch": 17.0
+  },
+  "holes_detail": [
+    {
+      "x": 20,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 28.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 48,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 28.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 76,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 20.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 96.0,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 20.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 132,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 28.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 160,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 28.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 188,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 28.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 216,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 20.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 236.0,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 20.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 290.0,
+      "y": 9.0,
+      "edge": 9.0,
+      "pitch": 41.0,
+      "edge_ratio": 1.5,
+      "pitch_ratio": 6.833
+    },
+    {
+      "x": 20,
+      "y": 50,
+      "edge": 20,
+      "pitch": 25.0,
+      "edge_ratio": 3.333,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 48,
+      "y": 50,
+      "edge": 48,
+      "pitch": 25.0,
+      "edge_ratio": 8.0,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 76,
+      "y": 50,
+      "edge": 50,
+      "pitch": 20.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 96.0,
+      "y": 50,
+      "edge": 50,
+      "pitch": 20.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 132,
+      "y": 50,
+      "edge": 50,
+      "pitch": 25.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 160,
+      "y": 50,
+      "edge": 50,
+      "pitch": 25.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 188,
+      "y": 50,
+      "edge": 50,
+      "pitch": 25.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 216,
+      "y": 50,
+      "edge": 50,
+      "pitch": 20.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 236.0,
+      "y": 50,
+      "edge": 50,
+      "pitch": 20.0,
+      "edge_ratio": 8.333,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 290.0,
+      "y": 50,
+      "edge": 10.0,
+      "pitch": 25.0,
+      "edge_ratio": 1.667,
+      "pitch_ratio": 4.167
+    },
+    {
+      "x": 20,
+      "y": 75,
+      "edge": 20,
+      "pitch": 17.0,
+      "edge_ratio": 3.333,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 48,
+      "y": 75,
+      "edge": 48,
+      "pitch": 17.0,
+      "edge_ratio": 8.0,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 76,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 96.0,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 132,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 160,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 188,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 216,
+      "y": 75,
+      "edge": 75,
+      "pitch": 17.0,
+      "edge_ratio": 12.5,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 236.0,
+      "y": 75,
+      "edge": 64.0,
+      "pitch": 17.0,
+      "edge_ratio": 10.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 290.0,
+      "y": 75,
+      "edge": 10.0,
+      "pitch": 17.0,
+      "edge_ratio": 1.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 20,
+      "y": 92.0,
+      "edge": 20,
+      "pitch": 17.0,
+      "edge_ratio": 3.333,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 48,
+      "y": 92.0,
+      "edge": 48,
+      "pitch": 17.0,
+      "edge_ratio": 8.0,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 76,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 96.0,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 132,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 160,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 188,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 216,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 236.0,
+      "y": 92.0,
+      "edge": 58.0,
+      "pitch": 17.0,
+      "edge_ratio": 9.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 290.0,
+      "y": 92.0,
+      "edge": 10.0,
+      "pitch": 17.0,
+      "edge_ratio": 1.667,
+      "pitch_ratio": 2.833
+    },
+    {
+      "x": 20,
+      "y": 125,
+      "edge": 20,
+      "pitch": 28.0,
+      "edge_ratio": 3.333,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 48,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 28.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 76,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 20.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 96.0,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 20.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 132,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 28.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 160,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 28.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 188,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 28.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 4.667
+    },
+    {
+      "x": 216,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 20.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 236.0,
+      "y": 125,
+      "edge": 25.0,
+      "pitch": 20.0,
+      "edge_ratio": 4.167,
+      "pitch_ratio": 3.333
+    },
+    {
+      "x": 290.0,
+      "y": 125,
+      "edge": 10.0,
+      "pitch": 33.0,
+      "edge_ratio": 1.667,
+      "pitch_ratio": 5.5
+    }
+  ]
+}

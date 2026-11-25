@@ -1,0 +1,116 @@
+{
+  "file": "floor_panel.step",
+  "units": "mm",
+  "panel": {
+    "length": 600.0,
+    "width": 400.0,
+    "base_thickness": 3.0
+  },
+  "pads": [
+    {
+      "center": [
+        40,
+        40
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        560,
+        40
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        40,
+        360
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        560,
+        360
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        200,
+        40
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        400,
+        40
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        200,
+        360
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    },
+    {
+      "center": [
+        400,
+        360
+      ],
+      "top_thickness": 6.0,
+      "flat_top": 50.0,
+      "footprint": 80.0,
+      "ramp_width": 15.0,
+      "hole_diameter": 6.35
+    }
+  ],
+  "pocket": {
+    "min": [
+      225.0,
+      150.0
+    ],
+    "max": [
+      375.0,
+      250.0
+    ],
+    "thickness": 2.0
+  },
+  "expected_thickness": {
+    "min": 2.0,
+    "base": 3.0,
+    "max": 6.0,
+    "ramps": "3.0 -> 6.0 linear over 15.0 mm"
+  }
+}
