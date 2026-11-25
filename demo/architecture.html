@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geometry Copilot architecture</title>
+<!--
+  Animated architecture diagram for the demo video and the slides.
+  ?step=1|2|3        show one step (animated)
+  ?step=N&still=1    show the step's final state, no animation (for slide images)
+  ?play=1            play all three steps in sequence (for the video)
+  window.playStep(n) returns a promise that resolves when step n has finished animating.
+-->
+<style>
+  :root { --bg: #1d1d1b; --box: #2a2a27; --line: #4a4a44; --text: #f6f6f4; --muted: #a9a8a0;
+          --accent: #c96442; --blue: #5ab0ff; --green: #4cc38a; --yellow: #f4d21f; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  svg { width: 100vw; height: 100vh; display: block; }
+  .kicker { fill: var(--accent); font-size: 20px; letter-spacing: .18em; font-weight: 600; }
+  .title { fill: var(--text); font-size: 46px; font-weight: 700; }
+  .box rect { fill: var(--box); stroke: var(--line); stroke-width: 2; rx: 16; transition: opacity .5s, stroke .4s; }
+  .box .h { fill: var(--text); font-size: 26px; font-weight: 700; }
+  .box .s { fill: var(--muted); font-size: 17px; }
+  .box.claude rect { stroke: var(--accent); stroke-width: 3; }
+  .box.lit rect { stroke: var(--yellow); stroke-width: 3; }
+  .box.dim { opacity: .28; }
+  .box, .fade { transition: opacity .6s; }
+  .hidden { opacity: 0; }
+  .arrow { stroke: var(--line); stroke-width: 2.5; fill: none; marker-end: url(#head); }
+  .lbl { fill: var(--muted); font-size: 16px; }
+  .chip rect { rx: 10; stroke-width: 2; }
+  .chip text { font-size: 18px; fill: var(--text); }
+  .tag { fill: var(--text); font-size: 30px; font-weight: 600; }
+  .tag tspan.a { fill: var(--accent); }
+  .note { fill: var(--muted); font-size: 18px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1600 900" id="svg">
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6a6a62"/>
+    </marker>
+  </defs>
+
+  <text class="kicker" x="85" y="88" id="kicker">HOW IT WORKS</text>
+  <text class="title" x="85" y="145" id="title">Architecture</text>
+
+  <!-- the five boxes, same in every step -->
+  <g id="boxes"></g>
+  <!-- arrows and labels for step 1 -->
+  <g id="arrows" class="fade"></g>
+  <!-- per-step extras -->
+  <g id="extra"></g>
+  <!-- moving packets on top -->
+  <g id="packets"></g>
+  <text class="tag fade hidden" x="800" y="800" text-anchor="middle" id="tag"></text>
+</svg>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, STILL ? 0 : ms));
+const STILL = new URLSearchParams(location.search).get("still") === "1";
+
+// Box geometry: five across the middle.
+const BW = 250, BH = 150, Y = 300, X0 = 85, GAP = 45;
+const BOXES = [
+  { id: "browser", h: "Browser", s: ["Chat + 3D viewer", "(Three.js)"] },
+  { id: "server", h: "App server", s: ["FastAPI · Python", "loads the STEP file"] },
+  { id: "claude", h: "Claude", s: ["headless Claude Code", "reasons, plans, explains"] },
+  { id: "mcp", h: "MCP server", s: ["~30 generic tools:", "select · measure · show"] },
+  { id: "occ", h: "Open Cascade", s: ["exact CAD geometry", "kernel (OCP)"] },
+];
+const pos = {};
+BOXES.forEach((b, i) => {
+  const x = X0 + i * (BW + GAP);
+  pos[b.id] = { x, y: Y, cx: x + BW / 2, cy: Y + BH / 2, r: x + BW, b: Y + BH };
+  const g = el("g", { class: `box ${b.id}`, id: `box-${b.id}` }, $("boxes"));
+  el("rect", { x, y: Y, width: BW, height: BH }, g);
+  el("text", { class: "h", x: x + 22, y: Y + 48 }, g).textContent = b.h;
+  b.s.forEach((line, k) => (el("text", { class: "s", x: x + 22, y: Y + 84 + k * 24 }, g).textContent = line));
+});
+
+// Step 1 arrows: forward along the top third, back along the bottom third.
+const fwd = [["browser", "server", "question"], ["server", "claude", "prompt + tools"],
+             ["claude", "mcp", "tool call"], ["mcp", "occ", "measure"]];
+const back = [["server", "browser", "answer + viewer actions"], ["claude", "server", "answer"],
+              ["mcp", "claude", "result"], ["occ", "mcp", "numbers"]];
+for (const [a, b, label] of fwd) {
+  const y = Y + 50, x1 = pos[a].r + 4, x2 = pos[b].x - 4;
+  el("line", { class: "arrow", x1, y1: y, x2, y2: y }, $("arrows"));
+}
+for (const [a, b, label] of back) {
+  const y = Y + BH - 40, x1 = pos[a].x - 4, x2 = pos[b].r + 4;
+  el("line", { class: "arrow", x1, y1: y, x2, y2: y }, $("arrows"));
+}
+const arrowNotes = el("g", { class: "fade" }, $("arrows"));
+el("text", { class: "lbl", x: pos.browser.x, y: Y - 22 }, arrowNotes).textContent = "drop a STEP file, ask in plain English";
+el("text", { class: "lbl", x: pos.mcp.x, y: Y - 22 }, arrowNotes).textContent = "results include viewer actions";
+
+// ---------- helpers ----------
+function chip(x, y, text, color, parent = $("extra"), opts = {}) {
+  const g = el("g", { class: "chip fade hidden" }, parent);
+  const lines = Array.isArray(text) ? text : [text];
+  const t = el("text", { x: x + 16, y: y + 28, class: opts.mono ? "mono" : "" }, g);
+  lines.forEach((ln, i) => {
+    const ts = el("tspan", { x: x + 16, dy: i ? 26 : 0 }, t);
+    ts.textContent = ln;
+  });
+  const w = opts.w || Math.max(...lines.map((l) => l.length)) * (opts.mono ? 10.8 : 9.6) + 32;
+  const rect = el("rect", { x, y, width: w, height: 18 + lines.length * 26, fill: "#1d1d1b", stroke: color }, g);
+  g.insertBefore(rect, t);
+  requestAnimationFrame(() => g.classList.remove("hidden"));
+  return g;
+}
+function lit(ids) {
+  document.querySelectorAll(".box").forEach((b) => b.classList.toggle("lit", ids.includes(b.id.slice(4))));
+}
+// A dot that travels along a path; resolves when it arrives.
+function packet(d, color = "#f4d21f", ms = 900, size = 9) {
+  const path = el("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-dasharray": "4 6", opacity: 0.55 }, $("packets"));
+  const dot = el("circle", { r: size, fill: color }, $("packets"));
+  const len = path.getTotalLength();
+  if (STILL) { const p = path.getPointAtLength(len); dot.setAttribute("cx", p.x); dot.setAttribute("cy", p.y); return Promise.resolve(); }
+  return new Promise((done) => {
+    const t0 = performance.now();
+    const tick = (now) => {
+      const t = Math.min(1, (now - t0) / ms);
+      const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const p = path.getPointAtLength(e * len);
+      dot.setAttribute("cx", p.x); dot.setAttribute("cy", p.y);
+      if (t < 1) requestAnimationFrame(tick); else { dot.remove(); done(); }
+    };
+    requestAnimationFrame(tick);
+  });
+}
+const hop = (a, b, upper = true) => {   // straight hop between neighbouring boxes
+  const y = upper ? Y + 50 : Y + BH - 40;
+  const [x1, x2] = pos[a].cx < pos[b].cx ? [pos[a].r, pos[b].x] : [pos[a].x, pos[b].r];
+  return `M${x1},${y} L${x2},${y}`;
+};
+function setTitle(k, t) { $("kicker").textContent = k; $("title").textContent = t; }
+// One or two lines; each line is markup (use <tspan class="a"> for the accent colour).
+function tag(...lines) {
+  $("tag").innerHTML = lines.map((l, i) => `<tspan x="800" dy="${i ? 42 : 0}">${l}</tspan>`).join("");
+  $("tag").classList.remove("hidden");
+}
+function reset() {
+  $("extra").innerHTML = ""; $("packets").innerHTML = ""; $("tag").classList.add("hidden");
+  document.querySelectorAll(".box").forEach((b) => b.classList.remove("dim", "lit", "hidden"));
+  $("arrows").classList.remove("hidden");
+}
+
+// ---------- steps ----------
+async function step1() {
+  reset();
+  setTitle("HOW IT WORKS · 1 / 3", "Architecture");
+  const boxes = [...document.querySelectorAll(".box")];
+  boxes.forEach((b) => b.classList.add("hidden"));
+  $("arrows").classList.add("hidden");
+  for (const b of boxes) { b.classList.remove("hidden"); await sleep(350); }
+  $("arrows").classList.remove("hidden");
+  await sleep(500);
+  chip(pos.browser.x, Y + BH + 40, ["Face, edge and solid IDs", "shared by viewer and tools"], "#4a4a44");
+  chip(pos.claude.x, Y + BH + 40, ["Claude only sees tools", "and small results"], "#c96442");
+  chip(pos.occ.x - 40, Y + BH + 40, ["Every number is", "measured, never guessed"], "#4a4a44");
+  await sleep(900);
+  tag('<tspan class="a">Claude reasons.</tspan> The tools measure.');
+  await sleep(2500);
+}
+
+async function step2() {
+  reset();
+  setTitle("HOW IT WORKS · 2 / 3", "One question, end to end");
+  $("arrows").classList.add("hidden");
+  const q = chip(pos.browser.x, Y - 90, "“Where is it thinnest?”", "#5ab0ff");
+  await sleep(700);
+  lit(["browser"]); await packet(hop("browser", "server"), "#5ab0ff");
+  lit(["server"]); await packet(hop("server", "claude"), "#5ab0ff");
+  lit(["claude"]);
+  chip(pos.claude.x - 10, Y - 90, ["picks a tool:", "wall_thickness(solid:1)"], "#c96442", undefined, { mono: true, w: 290 });
+  await sleep(900);
+  await packet(hop("claude", "mcp"), "#c96442");
+  lit(["mcp"]); await packet(hop("mcp", "occ"), "#c96442");
+  lit(["occ"]);
+  chip(pos.occ.x - 60, Y - 90, ["64,000 exact ray casts", "through the solid · 1.3 s"], "#4a4a44");
+  await sleep(1100);
+  await packet(hop("occ", "mcp", false), "#4cc38a");
+  lit(["mcp"]);
+  // split: small stats to Claude, big map straight to the viewer
+  const arc = `M${pos.mcp.cx},${Y + BH} C${pos.mcp.cx},${Y + BH + 210} ${pos.browser.cx},${Y + BH + 210} ${pos.browser.cx},${Y + BH}`;
+  await Promise.all([
+    packet(hop("mcp", "claude", false), "#4cc38a", 900, 6),
+    packet(arc, "#f4d21f", 1600, 14),
+  ]);
+  chip(pos.claude.x - 10, Y + BH + 30, ["to Claude: ~1 KB of stats", "min 2.0 mm, pocket 150×100"], "#4cc38a");
+  chip(pos.browser.x + 40, Y + BH + 175, ["to the viewer: 2 MB heat map, never through the model"], "#f4d21f");
+  await sleep(1200);
+  lit(["claude"]); await packet(hop("claude", "server", false), "#c96442");
+  lit(["server"]); await packet(hop("server", "browser", false), "#c96442");
+  lit(["browser"]);
+  q.remove();
+  chip(pos.browser.x, Y - 90, "“2.0 mm, in the central pocket”", "#c96442");
+  await sleep(600);
+  tag('<tspan class="a">Claude only decides.</tspan> Every calculation, even a single addition, runs in a tool,',
+      'and every step is logged and verifiable.');
+  await sleep(2800);
+}
+
+async function step3() {
+  reset();
+  setTitle("HOW IT WORKS · 3 / 3", "Reusable workflows");
+  $("arrows").classList.add("hidden");
+  const runner = { x: pos.claude.x, y: Y + BH + 90 };
+  const haiku = { x: pos.browser.x, y: Y + BH + 90 };
+  const rg = el("g", { class: "box fade hidden", id: "box-runner" }, $("extra"));
+  el("rect", { x: runner.x, y: runner.y, width: BW, height: 120 }, rg);
+  el("text", { class: "h", x: runner.x + 22, y: runner.y + 46 }, rg).textContent = "Pipeline runner";
+  el("text", { class: "s", x: runner.x + 22, y: runner.y + 80 }, rg).textContent = "replays saved steps";
+  const hg = el("g", { class: "box fade hidden", id: "box-haiku" }, $("extra"));
+  el("rect", { x: haiku.x, y: haiku.y, width: BW, height: 120 }, hg);
+  el("text", { class: "h", x: haiku.x + 22, y: haiku.y + 46 }, hg).textContent = "Small model";
+  el("text", { class: "s", x: haiku.x + 22, y: haiku.y + 80 }, hg).textContent = "writes the summary";
+
+  const cmd = chip(pos.browser.x, Y - 90, "/hole-diameters", "#5ab0ff", undefined, { mono: true });
+  await sleep(600);
+  document.getElementById("box-claude").classList.add("dim");
+  chip(pos.claude.x + 30, Y - 60, "not in the loop", "#4a4a44");
+  await sleep(700);
+  rg.classList.remove("hidden");
+  lit(["browser"]); await packet(hop("browser", "server"), "#5ab0ff");
+  lit(["server"]);
+  await packet(`M${pos.server.r},${Y + BH - 20} C${pos.server.r + 60},${Y + BH - 20} ${runner.x - 60},${runner.y + 60} ${runner.x},${runner.y + 60}`, "#5ab0ff", 1000);
+  lit(["runner"]);
+  chip(runner.x + BW + 40, runner.y + 60,["get_features(kind=hole)", "→ export(format=csv)"], "#4a4a44", undefined, { mono: true });
+  await sleep(800);
+  for (let i = 0; i < 2; i++) {
+    await packet(`M${runner.x + BW},${runner.y + 30} C${runner.x + BW + 80},${runner.y + 30} ${pos.mcp.cx},${Y + BH + 60} ${pos.mcp.cx},${Y + BH}`, "#c96442", 700, 7);
+    await packet(hop("mcp", "occ"), "#c96442", 450, 7);
+    await packet(hop("occ", "mcp", false), "#4cc38a", 450, 7);
+  }
+  lit(["server"]);
+  await packet(`M${runner.x},${runner.y + 90} C${runner.x - 80},${runner.y + 90} ${pos.server.cx},${Y + BH + 60} ${pos.server.cx},${Y + BH}`, "#4cc38a", 900);
+  hg.classList.remove("hidden");
+  await packet(`M${pos.server.x + 40},${Y + BH} C${pos.server.x + 40},${Y + BH + 50} ${haiku.x + BW - 40},${haiku.y - 40} ${haiku.x + BW - 40},${haiku.y}`, "#4cc38a", 800, 7);
+  lit(["haiku"]);
+  await sleep(500);
+  await packet(`M${haiku.x + 60},${haiku.y} L${haiku.x + 60},${Y + BH}`, "#c96442", 700);
+  lit(["browser"]);
+  cmd.remove();
+  chip(pos.browser.x, Y - 90, "8 holes · CSV ready", "#c96442");
+  await sleep(600);
+  tag('<tspan class="a">Deterministic workflows:</tspan> share them across teams,',
+      'customize the inputs, certify once.');
+  await sleep(3000);
+}
+
+const STEPS = { 1: step1, 2: step2, 3: step3 };
+window.playStep = (n) => STEPS[n]();
+window.playAll = async () => { for (const n of [1, 2, 3]) { await STEPS[n](); await sleep(600); } };
+window.diagramReady = true;
+
+const params = new URLSearchParams(location.search);
+const startStep = params.has("step") ? +params.get("step") : 1;
+if (params.get("play") === "1") playAll();
+else if (STEPS[startStep]) playStep(startStep);
+else {   // ?step=0: start blank (the recorder calls playAll), so no finished diagram flashes first
+  document.querySelectorAll(".box").forEach((b) => b.classList.add("hidden"));
+  $("arrows").classList.add("hidden");
+}
+</script>
+</body>
+</html>

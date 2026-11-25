@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- chat bubble holding a small isometric cube -->
+  <path d="M14 18 H106 A10 10 0 0 1 116 28 V84 A10 10 0 0 1 106 94 H52 L30 112 L33 94 H14 A10 10 0 0 1 4 84 V28 A10 10 0 0 1 14 18 Z" fill="#c96442"/>
+  <g fill="none" stroke="#1d1d1b" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M60 30 L84 43 L84 70 L60 83 L36 70 L36 43 Z"/>
+    <path d="M36 43 L60 56 L84 43 M60 56 L60 83"/>
+  </g>
+</svg>

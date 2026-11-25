@@ -1,29 +1,191 @@
-# STEP Inspector
+# Geometry Copilot
 
-Drop a STEP file into a web app, see it in 3D, and ask Claude plain-English questions about its geometry. Claude answers using Open Cascade-backed tools (via MCP) and can highlight faces in the viewer. Click faces to select them and ask about "this".
+**A STEP file analyzer that lets you ask questions about a 3D model.** Drop a STEP file into the web app, see it in 3D, and ask in plain English. Claude plans and explains; a set of Open Cascade geometry tools does every measurement; the 3D viewer highlights and zooms to what the answer is about.
 
-See [PLAN.md](PLAN.md) for the hackathon plan.
+> Claude reasons. The tools measure. Workflows make it repeatable.
 
-## Run
+By Maher James and Vivek Mohan. Built with [Claude Code](https://claude.com/claude-code).
 
-Requires [uv](https://docs.astral.sh/uv/) and the `claude` CLI (signed in: `claude auth login`).
+---
+
+## The problem
+
+Engineers, reviewers and buyers receive STEP files every day and ask the same questions: *how thick is it here, are these holes too close to the edge, how many of these parts are really the same?* Answering them today means opening a heavy, licensed CAD tool and clicking through features by hand.
+
+Geometry Copilot answers them in a browser:
+
+- **No licensed CAD software.** It is built on Open Cascade, an open-source geometry kernel.
+- **No format lock-in.** It reads STEP (ISO 10303), the neutral format every CAD tool exports.
+
+## What it does
+
+| Feature | Example | How |
+|---|---|---|
+| **Ask about a part** | "Tell me about this part" | Claude combines generic tools (faces, features, sizes, levels) and answers with measured numbers. |
+| **Highlight and zoom** | "Zoom in on one of the pads so I can see its hole" | Tool results carry viewer actions: the browser highlights faces and moves the camera to a clear line of sight. |
+| **Wall-thickness heat map** | "Where is it thinnest?" | One exact ray per surface point (~64,000 rays, about 1.3 s), drawn as a banded heat map with a legend and a hover readout. |
+| **Similar parts** | Select a part, then "find all parts like this one" | Shape matching that ignores position, rotation and size and never uses names. 464 parts searched in 0.05 s. |
+| **Design checks** | Hole edge distance, pitch along rows | Compositions of generic tools: no check-specific code. |
+| **Reusable workflows** | "Save that as a workflow called hole-diameters" → `/hole-diameters` | Claude saves the steps it ran; anyone replays them on any part with no model in the loop, for about $0.003. |
+| **Export** | "Export the table as a CSV" | CSV/JSON download links appear in the chat. |
+| **Model tree** | Hide, show and isolate parts | Also available to Claude as a tool ("hide all bolts like this one"). |
+
+---
+
+## Architecture
+
+![Architecture](demo/out/slides/architecture-1.png)
+
+```
+Browser (chat + Three.js viewer)
+   │  upload, chat, /workflow commands          ▲ streamed events (text, tool calls, viewer actions)
+   ▼                                            │
+App server (FastAPI, backend/server.py) ────────┘
+   │  claude -p --output-format stream-json  (Claude Code, headless)
+   ▼
+Claude ── calls only ──► MCP server (backend/mcp_server.py)
+                               │  one tool per op in backend/ops.py
+                               ▼
+                         Open Cascade (OCP) on the loaded model
+```
+
+**Face, edge and solid IDs are shared by the viewer and the tools.** This is what lets an answer light up exactly the faces it talks about, and lets a click in the viewer become "this" in a question.
+
+### Design decisions
+
+1. **Generic tools, not bespoke ones.** There are 29 building blocks in five groups: select, measure, relate, aggregate and show. A pitch or edge-distance check is a *composition* of them, never a new tool.
+2. **Numbers come from tools, never from the model.** Arithmetic, ranking and pass/fail run in tools (`compute`, `rank`, `filter_items`), so every figure is traceable. The system prompt enforces it.
+3. **Geometry, not names.** Parts are recognized by their shape, because STEP part names are often missing or wrong.
+4. **The user's selection is the anchor.** "Parts like this one": there is no rules file to maintain and nothing stored.
+5. **Big data skips the model.** The heat map (about 2 MB) goes straight to the viewer; Claude gets a 1 KB summary with located thin regions.
+6. **Do it once, then replay.** A good multi-step answer becomes a deterministic workflow.
+
+### The tools (`backend/ops.py`)
+
+| Group | Tools |
+|---|---|
+| Overview | `get_model_summary` (states the part's build-up in words: plate thickness, raised and recessed levels), `list_part_names`, `list_solids`, `estimate_mass` |
+| Select | `get_faces`, `get_edges`, `get_features` (holes and bosses), `adjacent`, `find_similar` |
+| Measure | `center`, `distance` (gap or centre-to-centre), `nearest`, `size`, `angle`, `gaps`, `wall_thickness` |
+| Relate | `group_by_line` (rows in any orientation), `touching` |
+| Aggregate | `group_values`, `compute` (safe arithmetic), `filter_items`, `rank` |
+| Show | `highlight`, `focus`, `set_visibility`, `export` |
+| Workflows | `run_pipeline`, `save_workflow`, `list_workflows` |
+
+Every tool takes references in one scheme: `solid:N`, `face:N`, `edge:N`, `feature:S.N` (a hole or boss, measured along its axis) or `[x,y,z]`, singly or as lists. The docstrings are the tool descriptions Claude sees.
+
+### Pipelines and workflows
+
+Claude can send a known sequence of steps in **one** `run_pipeline` call instead of many round trips. A step is `{id, op, args}`; `$id.field` refers to an earlier step's output (mapping over lists); `for_each` loops. The language deliberately has no conditionals and no code. An edge-margin check went from 14 round trips (37 s) to 1 call (13 s).
+
+A **workflow** is a pipeline plus named inputs, saved in `workflows/*.json`:
+- Claude offers to save after a multi-step answer. For each number it asks whether it should be required or have a default; selections are always inputs.
+- `save_workflow` checks that no part reference is fixed and that every input is used, and replays the workflow before storing it.
+- Typing `/name` in the chat runs it directly (`POST /api/workflows/run`), with no model in the loop. Missing inputs bring up a form.
+- A fresh, tool-less Haiku call writes a two-line summary from the step log, at about $0.002–0.004.
+- The run is attached to your next chat message, so "why?" or "adapt it" goes to Claude with full context.
+
+Because the same input always gives the same output, a workflow can be reviewed and approved once, then shared across teams.
+
+### How the harder features work
+
+**Wall thickness** (`backend/thickness.py`):
+1. Flat faces are remeshed to an even grid of about 60,000 triangles; curved faces get their long edges split.
+2. From each triangle's centre, one exact Open Cascade ray is cast straight inward to the far side. An odd/even count of the ray's hits handles points on curved faces that sit just outside the material.
+3. Rays that run *along* a wall (side faces, hole walls, the end of a web) would read far too long. A per-point inscribed-ball test catches them, and those points take the value of the nearest real wall.
+
+Checked against a generated panel with known thickness: 2, 3 and 6 mm exactly.
+
+**Similar parts** (`backend/similarity.py`):
+1. Normalize each solid: 3,000 surface points, centred, turned onto the principal axes of inertia, and scaled to unit RMS size.
+2. Exact copies (same volume, area and moments) are compared once.
+3. Cheap shape fingerprints (moment ratios, compactness, surface-type mix, a distance histogram) filter out clearly different parts.
+4. The survivors are aligned point cloud to point cloud, trying the axis flips (and turns for round parts), refined with ICP, and scored by surface-to-surface distance.
+5. The list is ranked and cut at the biggest drop in score.
+
+On the 464-part test panel, one selected shear tie finds 12 matches: 10 identical, and 2 near misses that are made from 2.0 mm sheet instead of 1.6 mm despite sharing a part number.
+
+---
+
+## Run it
+
+**Requirements:**
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the dependencies);
+- the [Claude Code](https://claude.com/claude-code) CLI, signed in with `claude auth login`.
 
 ```bash
 uv run --project backend uvicorn server:app --app-dir backend --port 8000
 ```
 
-Open http://localhost:8000 and drag in a `.step` / `.stp` file.
+Open http://localhost:8000 and drag a `.step` or `.stp` file onto the window, or click *browse*.
 
-## Test files
+Things to try on `samples/generated/floor_panel.step`:
+- `Tell me about this part`
+- `Show me a wall thickness heat map. Where is it thinnest?`
+- `List every hole with its diameter and centre position, and export the table as a CSV.`
+- then `/hole-diameters` on another part
 
-- `samples/*.stp` — STEP Tools AP203 sample set.
-- `samples/nist-step/` — NIST PMI test parts (geometry only).
-- `samples/generated/stringer_frame_panel.step` — a 464-solid aircraft-style panel (skin, stringers, frames, clips, shear ties, rivets, bolts) generated by [`tools/generate_panel.py`](tools/generate_panel.py), with planted defects and an answer key in `stringer_frame_panel.json`. Regenerate with `uv run --project backend python tools/generate_panel.py`.
+On `samples/generated/stringer_frame_panel.step`, select a shear tie (`TIE-201_001`) in the model tree and ask `Find all parts like this one and show only those`.
 
-## Layout
+Every answer shows its time, cost and token use under it. A chat turn is cut off after 10 tool calls to keep cost in check.
 
-- `backend/geometry.py` — STEP loading, per-face tessellation, and geometry analysis (OCP / Open Cascade)
-- `backend/mcp_server.py` — MCP tools Claude can call (summary, solids, holes/cylinders, faces, mass, highlight)
-- `backend/server.py` — FastAPI app: upload, face details, and chat that streams Claude Code headless output over SSE
-- `frontend/` — chat panel and Three.js viewer (no build step)
-- `tools/` — dev scripts (test-file generators; need the dev dependency CadQuery)
+## Test parts (synthetic, with answer keys)
+
+No suitable free assembly could be found, and we wanted parts with known answers. So the main test parts are **generated in code with CadQuery**, and each generator also writes an answer key (`.json`) so results can be checked.
+
+| File | What it is | Planted / known |
+|---|---|---|
+| `samples/generated/stringer_frame_panel.step` | 464-part fuselage-style panel: skin, stringers, frames, clips, shear ties, rivets, bolts, nuts | Near-duplicate ties (2.0 vs 1.6 mm), a 1.2D edge distance, a 2.5D rivet pitch |
+| `samples/generated/hole_plate.step` | 300 × 150 × 5 mm plate, 50 Ø6 holes | 14 holes under 2D edge distance, 32 under 4D pitch |
+| `samples/generated/floor_panel.step` | 600 × 400 mm panel, 3 mm plate, 8 pads, underside pocket | Thickness 2 / 3 / 6 mm, ramps 3→6 mm over 15 mm |
+
+To regenerate them (CadQuery is a dev-only dependency):
+
+```bash
+uv run --project backend python tools/generate_panel.py
+```
+
+The same goes for `tools/generate_plate.py` and `tools/generate_floor_panel.py`.
+
+`samples/*.stp` are STEP Tools AP203 samples, and `samples/nist-step/` holds NIST PMI test parts (geometry only).
+
+## Recording a demo
+
+A demo video can be recorded automatically. `demo/record_demo.py` drives the real app with Playwright, types the prompts, waits for Claude's live answers, and overlays the title, scenario cards and captions. The waits are sped up 4×, and the takes are stitched together with ffmpeg. `demo/render_diagram.py` renders the architecture animations and slide images.
+
+## Project layout
+
+```
+backend/
+  server.py        FastAPI: upload, chat (Claude Code headless → SSE), workflows, exports, heat-map files
+  mcp_server.py    one MCP tool per op, with the loaded model filled in
+  ops.py           all 29 tools (docstrings = tool descriptions)
+  pipeline.py      the pipeline language runner and standard step logs
+  workflows.py     save, validate, load and replay workflows
+  model.py         the loaded model: shape, faces, edges, solids, lazy mesh and features
+  geometry.py      Open Cascade loading (XCAF, keeps names and assembly), tessellation, analysis
+  thickness.py     wall-thickness sampling for the heat map
+  similarity.py    shape similarity
+frontend/          chat, Three.js viewer, model tree (plain ES modules, no build step)
+workflows/         saved workflows (JSON)
+tools/             generators for the synthetic test parts
+samples/           test STEP files and answer keys
+demo/              video recorder, diagrams, logo, script
+```
+
+`CLAUDE.md` has deeper implementation notes and gotchas.
+
+## Limitations
+
+- **Claude's wording varies between runs.** The numbers come from tools, but the interpretation around them can differ, so check answers against the answer keys when it matters.
+- **One user, one loaded model at a time.** This is a local prototype.
+- **The chat needs a signed-in `claude` CLI.** Saved workflows run without a model; only their summary uses Haiku.
+
+## What's next
+
+- **Section cuts:** cut the part at any location and measure the profile.
+- **Flange and bracket checks:** for L, Z and U brackets.
+- **A shared, signed-off workflow library.**
+- **Smart fallback:** hand a replay to Claude when it meets something new.
+- **A model-agnostic LLM layer:** one interface with Claude Code headless, the Claude API and other providers as implementations, plus a mock for tests.
+- **A command-line runner for workflows,** so checks run headless inside PLM, CI and batch pipelines.

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <!-- solid isometric cube with a CAD dimension line along one edge -->
+  <path d="M56 22 L92 42 L56 62 L20 42 Z" fill="#e8e6df"/>
+  <path d="M20 42 L56 62 L56 102 L20 82 Z" fill="#a9a8a0"/>
+  <path d="M56 62 L92 42 L92 82 L56 102 Z" fill="#c96442"/>
+  <g stroke="#c96442" stroke-width="3.5" stroke-linecap="round" fill="none">
+    <path d="M100 42 L112 42 M100 82 L112 82"/>
+    <path d="M107 48 L107 76"/>
+    <path d="M102 54 L107 47 L112 54 M102 70 L107 77 L112 70"/>
+  </g>
+</svg>

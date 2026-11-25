@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finding similar parts</title>
+<!--
+  Animated flow of find_similar (backend/similarity.py), with the real numbers from the
+  stringer/frame panel when the anchor is shear tie TIE-201_001.
+  ?still=1  final state, no animation (slide image)     ?step=0  start blank (video recorder)
+  window.playAll() resolves when the animation has finished.
+-->
+<style>
+  :root { --bg: #1d1d1b; --box: #2a2a27; --line: #4a4a44; --text: #f6f6f4; --muted: #a9a8a0;
+          --accent: #c96442; --light: #e0835f; --blue: #5ab0ff; --green: #4cc38a; --yellow: #f4d21f; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  svg { width: 100vw; height: 100vh; display: block; }
+  .kicker { fill: var(--accent); font-size: 20px; letter-spacing: .18em; font-weight: 600; }
+  .title { fill: var(--text); font-size: 46px; font-weight: 700; }
+  .stage rect { fill: var(--box); stroke: var(--line); stroke-width: 2; rx: 14; transition: stroke .3s; }
+  .stage.lit rect { stroke: var(--yellow); stroke-width: 3; }
+  .stage .n { fill: var(--accent); font-size: 16px; font-weight: 700; letter-spacing: .12em; }
+  .stage .h { fill: var(--text); font-size: 23px; font-weight: 700; }
+  .stage .s { fill: var(--muted); font-size: 15.5px; }
+  .count { font-size: 34px; font-weight: 800; fill: var(--text); }
+  .count-l { font-size: 15px; fill: var(--muted); }
+  .fade { transition: opacity .6s; }
+  .hidden { opacity: 0; }
+  .axis { stroke: #4a4a44; stroke-width: 2; }
+  .lbl { fill: var(--muted); font-size: 16px; }
+  .lbl-b { fill: var(--text); font-size: 18px; font-weight: 600; }
+  .tag { fill: var(--text); font-size: 28px; font-weight: 600; }
+  .tag tspan.a { fill: var(--accent); }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1600 900" id="svg">
+  <text class="kicker" x="85" y="80">HOW IT WORKS · SIMILAR PARTS</text>
+  <text class="title" x="85" y="135">Finding parts like this one</text>
+  <g id="stages"></g>
+  <g id="flow"></g>
+  <g id="chart" class="fade hidden"></g>
+  <text class="tag fade hidden" id="tag" x="800" y="862" text-anchor="middle"></text>
+</svg>
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const params = new URLSearchParams(location.search);
+const STILL = params.get("still") === "1";
+const sleep = (ms) => new Promise((r) => setTimeout(r, STILL ? 0 : ms));
+
+// The six stages, left to right, with what comes out of each.
+const W = 228, H = 196, Y = 190, X0 = 62, GAP = 28;
+const STAGES = [
+  { h: "Pick a part", s: ["The user’s selection", "is the anchor.", "No rules file."], count: "1", cl: "anchor" },
+  { h: "Normalize", s: ["3,000 surface points;", "centre, turn onto", "inertia axes, scale", "to unit size."], count: "464", cl: "solids" },
+  { h: "Group copies", s: ["Exact copies (same", "volume, area, moments)", "are checked once."], count: "14", cl: "distinct shapes" },
+  { h: "Quick filter", s: ["Shape fingerprints:", "moment ratios,", "compactness, surface", "mix, distance histogram."], count: "4", cl: "shapes left" },
+  { h: "Precise match", s: ["Align the point clouds:", "8 axis flips, turns for", "round parts, then ICP;", "surface-to-surface gap."], count: "0–1", cl: "score each" },
+  { h: "Rank and cut", s: ["Sort by score; cut at", "the biggest drop.", "Below it: near misses."], count: "12", cl: "matches" },
+];
+const pos = [];
+STAGES.forEach((st, i) => {
+  const x = X0 + i * (W + GAP);
+  pos.push({ x, cx: x + W / 2, r: x + W });
+  const g = el("g", { class: "stage fade hidden", id: `st${i}` }, $("stages"));
+  el("rect", { x, y: Y, width: W, height: H }, g);
+  el("text", { class: "n", x: x + 18, y: Y + 32 }, g).textContent = `STEP ${i + 1}`;
+  el("text", { class: "h", x: x + 18, y: Y + 64 }, g).textContent = st.h;
+  st.s.forEach((line, k) => (el("text", { class: "s", x: x + 18, y: Y + 96 + k * 22 }, g).textContent = line));
+  // the count that leaves this stage
+  const c = el("g", { class: "fade hidden", id: `ct${i}` }, $("stages"));
+  el("text", { class: "count", x: x + W / 2, y: Y + H + 52, "text-anchor": "middle" }, c).textContent = st.count;
+  el("text", { class: "count-l", x: x + W / 2, y: Y + H + 76, "text-anchor": "middle" }, c).textContent = st.cl;
+});
+
+function packet(x1, x2, y, color, ms = 600, r = 8) {
+  const dot = el("circle", { r, fill: color, cx: x1, cy: y }, $("flow"));
+  if (STILL) { dot.remove(); return Promise.resolve(); }
+  return new Promise((done) => {
+    const t0 = performance.now();
+    const tick = (now) => {
+      const t = Math.min(1, (now - t0) / ms), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      dot.setAttribute("cx", x1 + (x2 - x1) * e);
+      if (t < 1) requestAnimationFrame(tick); else { dot.remove(); done(); }
+    };
+    requestAnimationFrame(tick);
+  });
+}
+// a burst of dots: many going in, fewer coming out
+async function burst(i, n, color) {
+  const y0 = Y + H / 2, from = pos[i].r + 2, to = pos[i + 1].x - 2;
+  el("line", { x1: from, y1: y0, x2: to, y2: y0, stroke: "#4a4a44", "stroke-width": 2 }, $("flow"));
+  const runs = [];
+  for (let k = 0; k < n; k++) {
+    runs.push(sleep(k * 70).then(() => packet(from, to, y0 + (k % 3 - 1) * 9, color, 420, 5)));
+  }
+  await Promise.all(runs);
+}
+const lit = (i) => document.querySelectorAll(".stage").forEach((s, k) => s.classList.toggle("lit", k === i));
+
+// Score chart: the ranked scores, with the cutoff in the biggest gap.
+function chart() {
+  const g = $("chart"), x0 = 330, y0 = 712, h = 150, bw = 46, gp = 12;
+  const bars = [...Array(10).fill(1.0), 0.9048, 0.9048, 0.1145, 0.1145, 0.1145];
+  el("line", { class: "axis", x1: x0 - 10, y1: y0, x2: x0 + bars.length * (bw + gp) + 10, y2: y0 }, g);
+  bars.forEach((v, k) => {
+    const c = k < 10 ? "#c96442" : k < 12 ? "#e8a48a" : "#5a5a54";
+    el("rect", { x: x0 + k * (bw + gp), y: y0 - v * h, width: bw, height: v * h, rx: 4, fill: c }, g);
+  });
+  const cx = x0 + 12 * (bw + gp) - gp / 2;
+  el("line", { x1: cx, y1: y0 - h - 22, x2: cx, y2: y0 + 6, stroke: "#f4d21f", "stroke-width": 3, "stroke-dasharray": "8 6" }, g);
+  el("text", { class: "lbl-b", x: cx + 12, y: y0 - h - 4 }, g).textContent = "cut at the biggest drop";
+  el("text", { class: "lbl", x: x0 - 20, y: y0 - h + 6, "text-anchor": "end" }, g).textContent = "score 1.0";
+  el("text", { class: "lbl", x: x0 - 20, y: y0 + 6, "text-anchor": "end" }, g).textContent = "0";
+  el("text", { class: "lbl-b", x: x0 + 5 * (bw + gp) - gp / 2, y: y0 + 32, "text-anchor": "middle" }, g).textContent = "10 identical · 1.00";
+  el("text", { class: "lbl-b", x: x0 + 11 * (bw + gp) - gp / 2, y: y0 + 32, "text-anchor": "middle" }, g).textContent = "2 at 0.90";
+  el("text", { class: "lbl", x: x0 + 11 * (bw + gp) - gp / 2, y: y0 + 54, "text-anchor": "middle" }, g).textContent = "2.0 mm, not 1.6";
+  el("text", { class: "lbl-b", x: x0 + 13.5 * (bw + gp) - gp / 2, y: y0 + 32, "text-anchor": "middle" }, g).textContent = "clips · 0.11";
+  el("text", { class: "lbl", x: x0 + bars.length * (bw + gp) + 40, y: y0 - 60 }, g).textContent = "464 parts searched";
+  el("text", { class: "lbl", x: x0 + bars.length * (bw + gp) + 40, y: y0 - 34 }, g).textContent = "in 0.05 s";
+}
+
+async function playAll() {
+  for (let i = 0; i < STAGES.length; i++) {
+    $(`st${i}`).classList.remove("hidden");
+    lit(i);
+    await sleep(500);
+    $(`ct${i}`).classList.remove("hidden");
+    await sleep(350);
+    if (i < STAGES.length - 1) await burst(i, [1, 8, 5, 3, 3][i], i === 0 ? "#5ab0ff" : "#f4d21f");
+  }
+  lit(-1);
+  chart();
+  $("chart").classList.remove("hidden");
+  await sleep(1200);
+  $("tag").innerHTML = 'Same shape wherever it sits, however it’s turned, whatever its size. <tspan class="a">Names never used.</tspan>';
+  $("tag").classList.remove("hidden");
+  await sleep(3000);
+}
+window.playAll = playAll;
+if (params.get("step") !== "0") playAll();
+</script>
+</body>
+</html>
