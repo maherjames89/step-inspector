@@ -7,6 +7,7 @@ backend/.work/
 # Hackathon submission material (kept locally, not published)
 HACKATHON_README.md
 Geometry Copilot.pdf
+Geometry Copilot.pptx
 demo/DEMO_SCRIPT.md
 
 # Generated demo output (rebuild with demo/record_demo.py and demo/render_diagram.py);
@@ -16,3 +17,6 @@ demo/out/*
 
 # 66 MB; rebuild with tools/generate_fuselage_panel.py (the answer key next to it is committed)
 samples/generated/fuselage_panel.step
+
+# API keys for the LLM backends
+backend/.env

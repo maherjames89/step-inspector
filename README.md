@@ -41,13 +41,19 @@ Browser (chat + Three.js viewer)
    │  upload, chat, /workflow commands          ▲ streamed events (text, tool calls, viewer actions)
    ▼                                            │
 App server (FastAPI, backend/server.py) ────────┘
-   │  claude -p --output-format stream-json  (Claude Code, headless)
-   ▼
-Claude ── calls only ──► MCP server (backend/mcp_server.py)
-                               │  one tool per op in backend/ops.py
-                               ▼
-                         Open Cascade (OCP) on the loaded model
+   │  LLM layer (backend/llm/): one interface, pick a backend
+   ├── claude_code: Claude Code headless ── tools via ──► MCP server (backend/mcp_server.py)
+   └── claude_api:  Anthropic SDK, our own tool loop ── tools in-process (backend/llm/tools.py)
+                                                         │  both: one tool per op in backend/ops.py
+                                                         ▼
+                                              Open Cascade (OCP) on the loaded model
 ```
+
+**The model sits behind an interface.** The app asks for two things: an agent turn with the geometry tools (`run_turn`), and a one-shot call with no tools for workflow summaries (`complete`). Every backend streams the same events, so the browser doesn't know which one answered.
+- **`claude_code`** (default) runs Claude Code headless, using your `claude` login.
+- **`claude_api`** calls the Claude API through the Anthropic SDK, directly or via OpenRouter, with prompt caching and per-turn cost.
+
+Another provider is one new class in `backend/llm/`.
 
 **Face, edge and solid IDs are shared by the viewer and the tools.** This is what lets an answer light up exactly the faces it talks about, and lets a click in the viewer become "this" in a question.
 
@@ -110,14 +116,29 @@ On the 464-part test panel, one selected shear tie finds 12 matches: 10 identica
 ## Run it
 
 **Requirements:**
-- [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 and the dependencies);
-- the [Claude Code](https://claude.com/claude-code) CLI, signed in with `claude auth login`.
+- [uv](https://docs.astral.sh/uv/), which installs Python 3.12 and the dependencies;
+- a way to reach Claude, either of these:
+  - the [Claude Code](https://claude.com/claude-code) CLI, signed in with `claude auth login` (the default), or
+  - a Claude API key, or an OpenRouter key.
+
+**1. Choose how the app talks to Claude.** Copy the settings template:
+
+```bash
+cp backend/.env.example backend/.env
+```
+
+- To use **Claude Code**, leave `LLM_BACKEND=claude_code`. There is nothing else to set.
+- To use the **Claude API**, set `LLM_BACKEND=claude_api` and add `ANTHROPIC_API_KEY=…`, or `OPENROUTER_API_KEY=…` to go through OpenRouter.
+
+`backend/.env` is gitignored, so never commit keys. Changes apply from the next chat message, with no restart. The template also shows how to pick a different backend or model per role, for example Claude Code for chat and the API's Haiku for workflow summaries.
+
+**2. Start the app:**
 
 ```bash
 uv run --project backend uvicorn server:app --app-dir backend --port 8000
 ```
 
-Open http://localhost:8000 and drag a `.step` or `.stp` file onto the window, or click *browse*.
+**3.** Open http://localhost:8000 and drag a `.step` or `.stp` file onto the window, or click *browse*.
 
 Things to try on `samples/generated/floor_panel.step`:
 - `Tell me about this part`
@@ -157,7 +178,9 @@ A demo video can be recorded automatically. `demo/record_demo.py` drives the rea
 
 ```
 backend/
-  server.py        FastAPI: upload, chat (Claude Code headless → SSE), workflows, exports, heat-map files
+  server.py        FastAPI: upload, chat (via the LLM layer → SSE), workflows, exports, heat-map files
+  llm/             LLM layer: base.py (interface + events), claude_code.py, claude_api.py, tools.py
+  .env.example     settings template: which backend, keys, models
   mcp_server.py    one MCP tool per op, with the loaded model filled in
   ops.py           all 29 tools (docstrings = tool descriptions)
   pipeline.py      the pipeline language runner and standard step logs
@@ -179,7 +202,7 @@ demo/              video recorder, diagrams, logo, script
 
 - **Claude's wording varies between runs.** The numbers come from tools, but the interpretation around them can differ, so check answers against the answer keys when it matters.
 - **One user, one loaded model at a time.** This is a local prototype.
-- **The chat needs a signed-in `claude` CLI.** Saved workflows run without a model; only their summary uses Haiku.
+- **The chat needs Claude:** either a signed-in `claude` CLI or an API key. Saved workflows run without a model; only their two-line summary uses Haiku.
 
 ## What's next
 
@@ -187,5 +210,5 @@ demo/              video recorder, diagrams, logo, script
 - **Flange and bracket checks:** for L, Z and U brackets.
 - **A shared, signed-off workflow library.**
 - **Smart fallback:** hand a replay to Claude when it meets something new.
-- **A model-agnostic LLM layer:** one interface with Claude Code headless, the Claude API and other providers as implementations, plus a mock for tests.
+- **More LLM backends:** other providers behind the same interface, and a mock backend for tests.
 - **A command-line runner for workflows,** so checks run headless inside PLM, CI and batch pipelines.
