@@ -1,14 +1,12 @@
 """Local web server: upload a STEP file, view its mesh, and chat with Claude about it.
 
-Chat runs Claude Code headless (`claude -p --output-format stream-json`) with only the
-geometry MCP server (mcp_server.py) available, and relays its events to the browser as SSE.
+Chat goes through the LLM layer (llm/): one interface, with Claude Code headless as the default
+backend. The server only forwards the backend's events to the browser as SSE.
 """
 
 import asyncio
 import json
 import re
-import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -17,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import llm
 import workflows
 import geometry
 import ops
@@ -27,10 +26,6 @@ BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
 WORK = BACKEND / ".work"
 WORK.mkdir(exist_ok=True)
-# Headless Claude runs from a folder outside the repo, so it does not load the developers'
-# CLAUDE.md (project notes, test answer keys) into the app's conversations.
-CLAUDE_CWD = Path(tempfile.gettempdir()) / "step-inspector-agent"
-CLAUDE_CWD.mkdir(exist_ok=True)
 
 SYSTEM_PROMPT = """You are STEP Inspector, an assistant for mechanical engineers. A STEP CAD
 model is loaded in the user's app and shown in a 3D viewer beside this chat. Answer questions
@@ -117,10 +112,6 @@ A message may start with a [Last workflow run ...] note: the user just ran a sav
 separate summary was already shown to them). Use it to answer questions about that run. Change
 the workflow only if the user asks; then follow the saving steps above for the new version (it
 can replace the old one under the same name once the user approves)."""
-
-MCP_CONFIG = json.dumps({
-    "mcpServers": {"step": {"command": sys.executable, "args": [str(BACKEND / "mcp_server.py")]}}
-})
 
 app = FastAPI()
 
@@ -209,115 +200,25 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-def _tool_result_text(content) -> str:
-    if isinstance(content, list):
-        content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))
-    text = str(content)
-    # Viewer-side tools (find_similar, set_visibility) need the whole JSON to apply it.
-    return text if len(text) < 200_000 else text[:200_000] + "\n…(truncated)"
+def _conversation() -> llm.Conversation:
+    """The chat's memory, kept by whichever backend is serving the chat."""
+    backend = llm.get_backend(llm.CHAT)
+    conv = session.get("conversation")
+    if conv is None or conv.backend != backend.name:
+        conv = session["conversation"] = backend.conversation()
+    return conv
 
 
-def _usage(ev: dict) -> dict:
-    """Token usage of a finished turn, including prompt-cache reads and writes."""
-    u = ev.get("usage") or {}
-    cc = u.get("cache_creation") or {}
-    return {"input": u.get("input_tokens", 0), "cacheRead": u.get("cache_read_input_tokens", 0),
-            "cacheWrite": u.get("cache_creation_input_tokens", 0),
-            "cacheWrite1h": cc.get("ephemeral_1h_input_tokens", 0),
-            "output": u.get("output_tokens", 0),
-            "model": ",".join((ev.get("modelUsage") or {}).keys())}
-
-
-def _translate(ev: dict, track_session: bool = True):
-    """Turn one Claude Code stream-json event into zero or more UI events. track_session=False
-    for side calls (the workflow summary) so they don't replace the main conversation."""
-    t = ev.get("type")
-    if t == "system" and ev.get("subtype") == "init":
-        if track_session:
-            session["claude_session"] = ev.get("session_id")
-    elif t == "assistant":
-        for block in ev["message"].get("content", []):
-            if block.get("type") == "text" and block["text"].strip():
-                yield {"type": "text", "text": block["text"]}
-            elif block.get("type") == "tool_use":
-                yield {"type": "tool", "id": block["id"],
-                       "name": block["name"].removeprefix("mcp__step__"), "input": block.get("input", {})}
-    elif t == "user":
-        content = ev.get("message", {}).get("content", [])
-        for block in content if isinstance(content, list) else []:
-            if block.get("type") == "tool_result":
-                yield {"type": "tool_result", "id": block["tool_use_id"],
-                       "isError": bool(block.get("is_error")), "text": _tool_result_text(block.get("content"))}
-    elif t == "result":
-        if track_session:
-            session["claude_session"] = ev.get("session_id", session.get("claude_session"))
-        usage = _usage(ev)
-        print(f"[claude] {'main' if track_session else 'side'} turn {usage['model']}: "
-              f"${ev.get('total_cost_usd', 0):.4f} in={usage['input']} cache_read={usage['cacheRead']} "
-              f"cache_write={usage['cacheWrite']} (1h {usage['cacheWrite1h']}) out={usage['output']}",
-              flush=True)
-        yield {"type": "done", "isError": bool(ev.get("is_error")),
-               "durationMs": ev.get("duration_ms"), "costUsd": ev.get("total_cost_usd"), "usage": usage}
-
-
-async def _run_claude(message: str, tools: bool = True, fresh: bool = False,
-                      model: str | None = None, system_prompt: str = SYSTEM_PROMPT):
-    """Stream one Claude turn. By default it continues the main conversation with the geometry
-    tools. fresh=True runs a standalone side call that neither reads nor replaces the main
-    conversation (used for workflow summaries); tools=False gives it no tools at all."""
+async def _chat_turn(message: str):
+    """Stream one chat turn: the model, with the geometry tools, continuing the conversation."""
     if "name" not in session:
         yield _sse({"type": "text", "text": "Drop a STEP file in first, then ask away."})
         yield _sse({"type": "done"})
         return
-
-    cmd = [
-        "claude", "-p", message,
-        "--output-format", "stream-json", "--verbose",
-        "--tools", "",
-        "--strict-mcp-config",
-        "--mcp-config", MCP_CONFIG if tools else json.dumps({"mcpServers": {}}),
-        "--system-prompt", system_prompt,
-    ]
-    if tools:
-        cmd += ["--allowedTools", "mcp__step"]
-    if model:
-        cmd += ["--model", model]
-    if session.get("claude_session") and not fresh:
-        cmd += ["--resume", session["claude_session"]]
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=CLAUDE_CWD, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        stdin=asyncio.subprocess.DEVNULL, limit=16 * 1024 * 1024,
-    )
-    got_done = False
-    tool_calls = 0
-    try:
-        async for line in proc.stdout:
-            try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            for out in _translate(ev, track_session=not fresh):
-                got_done |= out["type"] == "done"
-                yield _sse(out)
-                if out["type"] == "tool":
-                    tool_calls += 1
-            # Safety net: a turn that keeps calling tools is stopped before it runs up the bill.
-            if tool_calls > MAX_TOOL_CALLS and not got_done:
-                proc.kill()
-                print(f"[claude] stopped a turn after {tool_calls} tool calls", flush=True)
-                yield _sse({"type": "error", "text": f"Stopped this answer after {MAX_TOOL_CALLS} tool "
-                            f"calls to keep cost in check. Ask again more narrowly, or say \"continue\"."})
-                yield _sse({"type": "done", "isError": True})
-                return
-        await proc.wait()
-        if not got_done:
-            err = (await proc.stderr.read()).decode(errors="replace").strip()
-            yield _sse({"type": "error", "text": err or f"claude exited with code {proc.returncode}"})
-            yield _sse({"type": "done", "isError": True})
-    finally:
-        if proc.returncode is None:
-            proc.kill()
+    backend = llm.get_backend(llm.CHAT)
+    async for ev in backend.run_turn(message, _conversation(), system_prompt=SYSTEM_PROMPT,
+                                     max_tool_calls=MAX_TOOL_CALLS):
+        yield _sse(ev)
 
 
 @app.post("/api/chat")
@@ -338,7 +239,7 @@ async def chat(body: ChatIn):
     if body.selection and "model" in session:
         message = (f"[Faces selected in the viewer: {json.dumps(_face_infos(body.selection))}. "
                    f"They are face_ids in the same numbering the tools use.]\n\n{message}")
-    return StreamingResponse(_run_claude(message), media_type="text/event-stream",
+    return StreamingResponse(_chat_turn(message), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
 
 
@@ -355,8 +256,7 @@ class WorkflowRunIn(BaseModel):
     solids: list[int] = []
 
 
-MAX_TOOL_CALLS = 10                  # per chat turn; see _run_claude
-SUMMARY_MODEL = "claude-haiku-5-5"   # cheap and fast; summarizing a step log is an easy job
+MAX_TOOL_CALLS = 10                  # per chat turn; each backend stops a turn past this
 SUMMARY_PROMPT = """You summarize what a saved workflow just did in a CAD inspection app. A
 workflow is a saved series of geometry steps: it may be a check (pass/fail against limits), an
 extraction (a table of values, maybe exported to a file), a report, a view setup (parts hidden,
@@ -394,9 +294,10 @@ async def _run_workflow(wf, values, used):
     # has full context without the summary call resuming the whole conversation.
     session["last_workflow"] = {"workflow": wf, "inputs": used, "log": run["log"],
                                 "error": run.get("error"), "table": (table or [])[:30]}
-    async for chunk in _run_claude(_summary_prompt(wf, used, run, table), tools=False,
-                                   fresh=True, model=SUMMARY_MODEL, system_prompt=SUMMARY_PROMPT):
-        yield chunk
+    # A fresh, tool-less call on the cheap summary model: it never sees or changes the chat.
+    backend = llm.get_backend(llm.SUMMARY)
+    async for ev in backend.complete(_summary_prompt(wf, used, run, table), system_prompt=SUMMARY_PROMPT):
+        yield _sse(ev)
 
 
 @app.post("/api/workflows/run")

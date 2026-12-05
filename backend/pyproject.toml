@@ -4,10 +4,12 @@ version = "0.1.0"
 description = "STEP Inspector backend"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "anthropic>=2.14.0",
     "cadquery-ocp",
     "fastapi",
     "mcp>=2.3.0",
     "numpy>=2.5.4",
+    "python-dotenv>=1.2.4",
     "python-multipart",
     "scipy>=1.18.1",
     "uvicorn[standard]",
