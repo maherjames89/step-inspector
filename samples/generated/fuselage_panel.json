@@ -1,0 +1,1351 @@
+{
+  "file": "fuselage_panel.step",
+  "units": "mm",
+  "solids": 1169,
+  "groups_by_part_number": {
+    "CLIP-101": 44,
+    "CLIP-102": 1,
+    "FRAME-401": 5,
+    "RIVET-4-3.2": 1015,
+    "RIVET-4-3.4": 86,
+    "RIVET-4-3.6": 4,
+    "RIVET-4-3.8": 4,
+    "SKIN-001": 1,
+    "STRINGER-301": 9
+  },
+  "layout": {
+    "axis": "X; fuselage axis through y = z = 0, +Z up; theta from +Z towards +Y",
+    "skin": {
+      "name": "SKIN-001_001",
+      "outer_radius": 1975.0,
+      "thickness": 1.6,
+      "theta_deg": [
+        -24.0,
+        24.0
+      ],
+      "x": [
+        0.0,
+        2336.0
+      ],
+      "holes": 929
+    },
+    "frames": [
+      {
+        "name": "FRAME-401_001",
+        "index": 1,
+        "x_web": [
+          100.0,
+          101.8
+        ],
+        "thickness": 1.8,
+        "mouse_hole_corner_radius": 6.0
+      },
+      {
+        "name": "FRAME-401_002",
+        "index": 2,
+        "x_web": [
+          634.0,
+          635.8
+        ],
+        "thickness": 1.8,
+        "mouse_hole_corner_radius": 0.0
+      },
+      {
+        "name": "FRAME-401_003",
+        "index": 3,
+        "x_web": [
+          1168.0,
+          1169.8
+        ],
+        "thickness": 1.8,
+        "mouse_hole_corner_radius": 6.0
+      },
+      {
+        "name": "FRAME-401_004",
+        "index": 4,
+        "x_web": [
+          1702.0,
+          1703.0
+        ],
+        "thickness": 1.0,
+        "mouse_hole_corner_radius": 6.0
+      },
+      {
+        "name": "FRAME-401_005",
+        "index": 5,
+        "x_web": [
+          2236.0,
+          2237.8
+        ],
+        "thickness": 1.8,
+        "mouse_hole_corner_radius": 6.0
+      }
+    ],
+    "frame_section": {
+      "web_depth": 90.0,
+      "flange": 22.0,
+      "gap_to_skin": 3.0,
+      "mouse_hole_corner_radius": 6.0,
+      "mouse_hole_clearance": {
+        "sides_and_depth": 3.0,
+        "at_R6_corners": 1.757,
+        "note": "the corner fillets come closer to the stringer's flange tips; frame 2 (sharp corners) keeps the full clearance"
+      }
+    },
+    "stringers": [
+      {
+        "name": "STRINGER-301_001",
+        "index": 1,
+        "theta_deg": -19.7272,
+        "rivet_row_theta_deg": -19.5181,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_002",
+        "index": 2,
+        "theta_deg": -14.7954,
+        "rivet_row_theta_deg": -14.5863,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_003",
+        "index": 3,
+        "theta_deg": -9.8636,
+        "rivet_row_theta_deg": -9.6545,
+        "skin_rivets": 105,
+        "holes": 115
+      },
+      {
+        "name": "STRINGER-301_004",
+        "index": 4,
+        "theta_deg": -4.9318,
+        "rivet_row_theta_deg": -4.7227,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_005",
+        "index": 5,
+        "theta_deg": 0.0,
+        "rivet_row_theta_deg": 0.209,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_006",
+        "index": 6,
+        "theta_deg": 4.9318,
+        "rivet_row_theta_deg": 5.1408,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_007",
+        "index": 7,
+        "theta_deg": 9.8636,
+        "rivet_row_theta_deg": 10.0726,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_008",
+        "index": 8,
+        "theta_deg": 14.7954,
+        "rivet_row_theta_deg": 15.0044,
+        "skin_rivets": 103,
+        "holes": 113
+      },
+      {
+        "name": "STRINGER-301_009",
+        "index": 9,
+        "theta_deg": 19.7272,
+        "rivet_row_theta_deg": 19.9362,
+        "skin_rivets": 103,
+        "holes": 113
+      }
+    ],
+    "stringer_section": {
+      "height": 30.0,
+      "skin_flange": 18.0,
+      "top_flange": 12.0,
+      "thickness": 1.6,
+      "spacing_arc_on_skin": 170.0,
+      "spacing_deg": 4.9318
+    },
+    "clip_section": {
+      "leg": 40.0,
+      "height": 40.0,
+      "radial_range_from_inner_skin": [
+        6.0,
+        46.0
+      ]
+    },
+    "clips": [
+      {
+        "name": "CLIP-101_001",
+        "frame": 1,
+        "stringer": 1,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": -19.7272,
+        "rivets": [
+          "RIVET-4-3.4_001",
+          "RIVET-4-3.4_002",
+          "RIVET-4-3.2_930",
+          "RIVET-4-3.2_931"
+        ]
+      },
+      {
+        "name": "CLIP-101_002",
+        "frame": 1,
+        "stringer": 2,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": -14.7954,
+        "rivets": [
+          "RIVET-4-3.4_003",
+          "RIVET-4-3.4_004",
+          "RIVET-4-3.2_932",
+          "RIVET-4-3.2_933"
+        ]
+      },
+      {
+        "name": "CLIP-101_003",
+        "frame": 1,
+        "stringer": 3,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": -9.8636,
+        "rivets": [
+          "RIVET-4-3.4_005",
+          "RIVET-4-3.4_006",
+          "RIVET-4-3.2_934",
+          "RIVET-4-3.2_935"
+        ]
+      },
+      {
+        "name": "CLIP-102_001",
+        "frame": 1,
+        "stringer": 4,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": -4.9318,
+        "rivets": [
+          "RIVET-4-3.4_007",
+          "RIVET-4-3.4_008",
+          "RIVET-4-3.2_936",
+          "RIVET-4-3.2_937"
+        ]
+      },
+      {
+        "name": "CLIP-101_004",
+        "frame": 1,
+        "stringer": 5,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": 0.0,
+        "rivets": [
+          "RIVET-4-3.4_009",
+          "RIVET-4-3.4_010",
+          "RIVET-4-3.2_938",
+          "RIVET-4-3.2_939"
+        ]
+      },
+      {
+        "name": "CLIP-101_005",
+        "frame": 1,
+        "stringer": 6,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": 4.9318,
+        "rivets": [
+          "RIVET-4-3.4_011",
+          "RIVET-4-3.4_012",
+          "RIVET-4-3.2_940",
+          "RIVET-4-3.2_941"
+        ]
+      },
+      {
+        "name": "CLIP-101_006",
+        "frame": 1,
+        "stringer": 7,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": 9.8636,
+        "rivets": [
+          "RIVET-4-3.4_013",
+          "RIVET-4-3.4_014",
+          "RIVET-4-3.2_942",
+          "RIVET-4-3.2_943"
+        ]
+      },
+      {
+        "name": "CLIP-101_007",
+        "frame": 1,
+        "stringer": 8,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": 14.7954,
+        "rivets": [
+          "RIVET-4-3.4_015",
+          "RIVET-4-3.4_016",
+          "RIVET-4-3.2_944",
+          "RIVET-4-3.2_945"
+        ]
+      },
+      {
+        "name": "CLIP-101_008",
+        "frame": 1,
+        "stringer": 9,
+        "thickness": 1.6,
+        "x_frame_web": 100.0,
+        "theta_deg": 19.7272,
+        "rivets": [
+          "RIVET-4-3.4_017",
+          "RIVET-4-3.4_018",
+          "RIVET-4-3.2_946",
+          "RIVET-4-3.2_947"
+        ]
+      },
+      {
+        "name": "CLIP-101_009",
+        "frame": 2,
+        "stringer": 1,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": -19.7272,
+        "rivets": [
+          "RIVET-4-3.4_019",
+          "RIVET-4-3.4_020",
+          "RIVET-4-3.2_948",
+          "RIVET-4-3.2_949"
+        ]
+      },
+      {
+        "name": "CLIP-101_010",
+        "frame": 2,
+        "stringer": 2,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": -14.7954,
+        "rivets": [
+          "RIVET-4-3.4_021",
+          "RIVET-4-3.4_022",
+          "RIVET-4-3.2_950",
+          "RIVET-4-3.2_951"
+        ]
+      },
+      {
+        "name": "CLIP-101_011",
+        "frame": 2,
+        "stringer": 3,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": -9.8636,
+        "rivets": [
+          "RIVET-4-3.4_023",
+          "RIVET-4-3.4_024",
+          "RIVET-4-3.2_952",
+          "RIVET-4-3.2_953"
+        ]
+      },
+      {
+        "name": "CLIP-101_012",
+        "frame": 2,
+        "stringer": 4,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": -4.9318,
+        "rivets": [
+          "RIVET-4-3.4_025",
+          "RIVET-4-3.4_026",
+          "RIVET-4-3.2_954",
+          "RIVET-4-3.2_955"
+        ]
+      },
+      {
+        "name": "CLIP-101_013",
+        "frame": 2,
+        "stringer": 5,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": 0.0,
+        "rivets": [
+          "RIVET-4-3.4_027",
+          "RIVET-4-3.4_028",
+          "RIVET-4-3.2_956",
+          "RIVET-4-3.2_957"
+        ]
+      },
+      {
+        "name": "CLIP-101_014",
+        "frame": 2,
+        "stringer": 6,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": 4.9318,
+        "rivets": [
+          "RIVET-4-3.4_029",
+          "RIVET-4-3.4_030",
+          "RIVET-4-3.2_958",
+          "RIVET-4-3.2_959"
+        ]
+      },
+      {
+        "name": "CLIP-101_015",
+        "frame": 2,
+        "stringer": 7,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": 9.8636,
+        "rivets": [
+          "RIVET-4-3.4_031",
+          "RIVET-4-3.4_032",
+          "RIVET-4-3.2_960",
+          "RIVET-4-3.2_961"
+        ]
+      },
+      {
+        "name": "CLIP-101_016",
+        "frame": 2,
+        "stringer": 8,
+        "thickness": 2.0,
+        "x_frame_web": 634.0,
+        "theta_deg": 14.7954,
+        "rivets": [
+          "RIVET-4-3.8_001",
+          "RIVET-4-3.8_002",
+          "RIVET-4-3.6_001",
+          "RIVET-4-3.6_002"
+        ]
+      },
+      {
+        "name": "CLIP-101_017",
+        "frame": 2,
+        "stringer": 9,
+        "thickness": 1.6,
+        "x_frame_web": 634.0,
+        "theta_deg": 19.7272,
+        "rivets": [
+          "RIVET-4-3.4_033",
+          "RIVET-4-3.4_034",
+          "RIVET-4-3.2_962",
+          "RIVET-4-3.2_963"
+        ]
+      },
+      {
+        "name": "CLIP-101_018",
+        "frame": 3,
+        "stringer": 1,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": -19.7272,
+        "rivets": [
+          "RIVET-4-3.4_035",
+          "RIVET-4-3.4_036",
+          "RIVET-4-3.2_964",
+          "RIVET-4-3.2_965"
+        ]
+      },
+      {
+        "name": "CLIP-101_019",
+        "frame": 3,
+        "stringer": 2,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": -14.7954,
+        "rivets": [
+          "RIVET-4-3.4_037",
+          "RIVET-4-3.4_038",
+          "RIVET-4-3.2_966",
+          "RIVET-4-3.2_967"
+        ]
+      },
+      {
+        "name": "CLIP-101_020",
+        "frame": 3,
+        "stringer": 3,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": -9.8636,
+        "rivets": [
+          "RIVET-4-3.4_039",
+          "RIVET-4-3.4_040",
+          "RIVET-4-3.2_968",
+          "RIVET-4-3.2_969"
+        ]
+      },
+      {
+        "name": "CLIP-101_021",
+        "frame": 3,
+        "stringer": 4,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": -4.9318,
+        "rivets": [
+          "RIVET-4-3.4_041",
+          "RIVET-4-3.4_042",
+          "RIVET-4-3.2_970",
+          "RIVET-4-3.2_971"
+        ]
+      },
+      {
+        "name": "CLIP-101_022",
+        "frame": 3,
+        "stringer": 5,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": 0.0,
+        "rivets": [
+          "RIVET-4-3.4_043",
+          "RIVET-4-3.4_044",
+          "RIVET-4-3.2_972",
+          "RIVET-4-3.2_973"
+        ]
+      },
+      {
+        "name": "CLIP-101_023",
+        "frame": 3,
+        "stringer": 6,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": 4.9318,
+        "rivets": [
+          "RIVET-4-3.4_045",
+          "RIVET-4-3.4_046",
+          "RIVET-4-3.2_974",
+          "RIVET-4-3.2_975"
+        ]
+      },
+      {
+        "name": "CLIP-101_024",
+        "frame": 3,
+        "stringer": 7,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": 9.8636,
+        "rivets": [
+          "RIVET-4-3.4_047",
+          "RIVET-4-3.4_048",
+          "RIVET-4-3.2_976",
+          "RIVET-4-3.2_977"
+        ]
+      },
+      {
+        "name": "CLIP-101_025",
+        "frame": 3,
+        "stringer": 8,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": 14.7954,
+        "rivets": [
+          "RIVET-4-3.4_049",
+          "RIVET-4-3.4_050",
+          "RIVET-4-3.2_978",
+          "RIVET-4-3.2_979"
+        ]
+      },
+      {
+        "name": "CLIP-101_026",
+        "frame": 3,
+        "stringer": 9,
+        "thickness": 1.6,
+        "x_frame_web": 1168.0,
+        "theta_deg": 19.7272,
+        "rivets": [
+          "RIVET-4-3.4_051",
+          "RIVET-4-3.4_052",
+          "RIVET-4-3.2_980",
+          "RIVET-4-3.2_981"
+        ]
+      },
+      {
+        "name": "CLIP-101_027",
+        "frame": 4,
+        "stringer": 1,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": -19.7272,
+        "rivets": [
+          "RIVET-4-3.4_053",
+          "RIVET-4-3.4_054",
+          "RIVET-4-3.2_982",
+          "RIVET-4-3.2_983"
+        ]
+      },
+      {
+        "name": "CLIP-101_028",
+        "frame": 4,
+        "stringer": 2,
+        "thickness": 2.0,
+        "x_frame_web": 1702.0,
+        "theta_deg": -14.7954,
+        "rivets": [
+          "RIVET-4-3.8_003",
+          "RIVET-4-3.8_004",
+          "RIVET-4-3.6_003",
+          "RIVET-4-3.6_004"
+        ]
+      },
+      {
+        "name": "CLIP-101_029",
+        "frame": 4,
+        "stringer": 3,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": -9.8636,
+        "rivets": [
+          "RIVET-4-3.4_055",
+          "RIVET-4-3.4_056",
+          "RIVET-4-3.2_984",
+          "RIVET-4-3.2_985"
+        ]
+      },
+      {
+        "name": "CLIP-101_030",
+        "frame": 4,
+        "stringer": 4,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": -4.9318,
+        "rivets": [
+          "RIVET-4-3.4_057",
+          "RIVET-4-3.4_058",
+          "RIVET-4-3.2_986",
+          "RIVET-4-3.2_987"
+        ]
+      },
+      {
+        "name": "CLIP-101_031",
+        "frame": 4,
+        "stringer": 5,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": 0.0,
+        "rivets": [
+          "RIVET-4-3.4_059",
+          "RIVET-4-3.4_060",
+          "RIVET-4-3.2_988",
+          "RIVET-4-3.2_989"
+        ]
+      },
+      {
+        "name": "CLIP-101_032",
+        "frame": 4,
+        "stringer": 6,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": 4.9318,
+        "rivets": [
+          "RIVET-4-3.4_061",
+          "RIVET-4-3.4_062",
+          "RIVET-4-3.2_990",
+          "RIVET-4-3.2_991"
+        ]
+      },
+      {
+        "name": "CLIP-101_033",
+        "frame": 4,
+        "stringer": 7,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": 9.8636,
+        "rivets": [
+          "RIVET-4-3.4_063",
+          "RIVET-4-3.4_064",
+          "RIVET-4-3.2_992",
+          "RIVET-4-3.2_993"
+        ]
+      },
+      {
+        "name": "CLIP-101_034",
+        "frame": 4,
+        "stringer": 8,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": 14.7954,
+        "rivets": [
+          "RIVET-4-3.4_065",
+          "RIVET-4-3.4_066",
+          "RIVET-4-3.2_994",
+          "RIVET-4-3.2_995"
+        ]
+      },
+      {
+        "name": "CLIP-101_035",
+        "frame": 4,
+        "stringer": 9,
+        "thickness": 1.6,
+        "x_frame_web": 1702.0,
+        "theta_deg": 19.7272,
+        "rivets": [
+          "RIVET-4-3.4_067",
+          "RIVET-4-3.4_068",
+          "RIVET-4-3.2_996",
+          "RIVET-4-3.2_997"
+        ]
+      },
+      {
+        "name": "CLIP-101_036",
+        "frame": 5,
+        "stringer": 1,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": -19.7272,
+        "rivets": [
+          "RIVET-4-3.4_069",
+          "RIVET-4-3.4_070",
+          "RIVET-4-3.2_998",
+          "RIVET-4-3.2_999"
+        ]
+      },
+      {
+        "name": "CLIP-101_037",
+        "frame": 5,
+        "stringer": 2,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": -14.7954,
+        "rivets": [
+          "RIVET-4-3.4_071",
+          "RIVET-4-3.4_072",
+          "RIVET-4-3.2_1000",
+          "RIVET-4-3.2_1001"
+        ]
+      },
+      {
+        "name": "CLIP-101_038",
+        "frame": 5,
+        "stringer": 3,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": -9.8636,
+        "rivets": [
+          "RIVET-4-3.4_073",
+          "RIVET-4-3.4_074",
+          "RIVET-4-3.2_1002",
+          "RIVET-4-3.2_1003"
+        ]
+      },
+      {
+        "name": "CLIP-101_039",
+        "frame": 5,
+        "stringer": 4,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": -4.9318,
+        "rivets": [
+          "RIVET-4-3.4_075",
+          "RIVET-4-3.4_076",
+          "RIVET-4-3.2_1004",
+          "RIVET-4-3.2_1005"
+        ]
+      },
+      {
+        "name": "CLIP-101_040",
+        "frame": 5,
+        "stringer": 5,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": 0.0,
+        "rivets": [
+          "RIVET-4-3.4_077",
+          "RIVET-4-3.4_078",
+          "RIVET-4-3.2_1006",
+          "RIVET-4-3.2_1007"
+        ]
+      },
+      {
+        "name": "CLIP-101_041",
+        "frame": 5,
+        "stringer": 6,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": 4.9318,
+        "rivets": [
+          "RIVET-4-3.4_079",
+          "RIVET-4-3.4_080",
+          "RIVET-4-3.2_1008",
+          "RIVET-4-3.2_1009"
+        ]
+      },
+      {
+        "name": "CLIP-101_042",
+        "frame": 5,
+        "stringer": 7,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": 9.8636,
+        "rivets": [
+          "RIVET-4-3.4_081",
+          "RIVET-4-3.4_082",
+          "RIVET-4-3.2_1010",
+          "RIVET-4-3.2_1011"
+        ]
+      },
+      {
+        "name": "CLIP-101_043",
+        "frame": 5,
+        "stringer": 8,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": 14.7954,
+        "rivets": [
+          "RIVET-4-3.4_083",
+          "RIVET-4-3.4_084",
+          "RIVET-4-3.2_1012",
+          "RIVET-4-3.2_1013"
+        ]
+      },
+      {
+        "name": "CLIP-101_044",
+        "frame": 5,
+        "stringer": 9,
+        "thickness": 1.6,
+        "x_frame_web": 2236.0,
+        "theta_deg": 19.7272,
+        "rivets": [
+          "RIVET-4-3.4_085",
+          "RIVET-4-3.4_086",
+          "RIVET-4-3.2_1014",
+          "RIVET-4-3.2_1015"
+        ]
+      }
+    ],
+    "rivets": {
+      "diameter": 4.0,
+      "head": "domed, 8 x 1.7",
+      "pitch_nominal": 20.0,
+      "edge_distance_nominal": 10.0,
+      "by_role": {
+        "skin_to_stringer": 929,
+        "clip_to_frame": 90,
+        "clip_to_stringer": 90
+      },
+      "skin_row_x_positions": [
+        [
+          10.0,
+          30.0,
+          50.0
+        ],
+        [
+          117.9,
+          137.9,
+          157.9,
+          177.9,
+          197.9,
+          217.9,
+          237.9,
+          257.9,
+          277.9,
+          297.9,
+          317.9,
+          337.9,
+          357.9,
+          377.9,
+          397.9,
+          417.9,
+          437.9,
+          457.9,
+          477.9,
+          497.9,
+          517.9,
+          537.9,
+          557.9,
+          577.9
+        ],
+        [
+          651.9,
+          671.9,
+          691.9,
+          711.9,
+          731.9,
+          751.9,
+          771.9,
+          791.9,
+          811.9,
+          831.9,
+          851.9,
+          871.9,
+          891.9,
+          911.9,
+          931.9,
+          951.9,
+          971.9,
+          991.9,
+          1011.9,
+          1031.9,
+          1051.9,
+          1071.9,
+          1091.9,
+          1111.9
+        ],
+        [
+          1185.9,
+          1205.9,
+          1225.9,
+          1245.9,
+          1265.9,
+          1285.9,
+          1305.9,
+          1325.9,
+          1345.9,
+          1365.9,
+          1385.9,
+          1405.9,
+          1425.9,
+          1445.9,
+          1465.9,
+          1485.9,
+          1505.9,
+          1525.9,
+          1545.9,
+          1565.9,
+          1585.9,
+          1605.9,
+          1625.9,
+          1645.9
+        ],
+        [
+          1719.9,
+          1739.9,
+          1759.9,
+          1779.9,
+          1799.9,
+          1819.9,
+          1839.9,
+          1859.9,
+          1879.9,
+          1899.9,
+          1919.9,
+          1939.9,
+          1959.9,
+          1979.9,
+          1999.9,
+          2019.9,
+          2039.9,
+          2059.9,
+          2079.9,
+          2099.9,
+          2119.9,
+          2139.9,
+          2159.9,
+          2179.9
+        ],
+        [
+          2266.0,
+          2286.0,
+          2306.0,
+          2326.0
+        ]
+      ],
+      "note": "Skin rows stop 10 mm short of each clip footprint and frame web, so the gap across a frame (68-86 mm) is a keep-out, not a pitch defect."
+    }
+  },
+  "expected_shape_groups": [
+    {
+      "group": "standard clips",
+      "count": 43,
+      "members": [
+        "CLIP-101_001",
+        "CLIP-101_002",
+        "CLIP-101_003",
+        "CLIP-101_004",
+        "CLIP-101_005",
+        "CLIP-101_006",
+        "CLIP-101_007",
+        "CLIP-101_008",
+        "CLIP-101_009",
+        "CLIP-101_010",
+        "CLIP-101_011",
+        "CLIP-101_012",
+        "CLIP-101_013",
+        "CLIP-101_014",
+        "CLIP-101_015",
+        "CLIP-101_017",
+        "CLIP-101_018",
+        "CLIP-101_019",
+        "CLIP-101_020",
+        "CLIP-101_021",
+        "CLIP-101_022",
+        "CLIP-101_023",
+        "CLIP-101_024",
+        "CLIP-101_025",
+        "CLIP-101_026",
+        "CLIP-101_027",
+        "CLIP-101_029",
+        "CLIP-101_030",
+        "CLIP-101_031",
+        "CLIP-101_032",
+        "CLIP-101_033",
+        "CLIP-101_034",
+        "CLIP-101_035",
+        "CLIP-101_036",
+        "CLIP-101_037",
+        "CLIP-101_038",
+        "CLIP-101_039",
+        "CLIP-101_040",
+        "CLIP-101_041",
+        "CLIP-101_042",
+        "CLIP-101_043",
+        "CLIP-101_044",
+        "CLIP-102_001"
+      ],
+      "note": "42 CLIP-101 plus the renamed copy CLIP-102_001, identical shapes (rotated copies). CLIP-101_023 has one hole moved 5.2 mm; similarity ignores holes."
+    },
+    {
+      "group": "thick clips",
+      "count": 2,
+      "members": [
+        "CLIP-101_016",
+        "CLIP-101_028"
+      ],
+      "note": "2.0 mm instead of 1.6 mm, same part number: near-duplicates of the standard clips."
+    },
+    {
+      "group": "frames",
+      "count": 5,
+      "members": [
+        "FRAME-401_001",
+        "FRAME-401_002",
+        "FRAME-401_003",
+        "FRAME-401_004",
+        "FRAME-401_005"
+      ],
+      "note": "FRAME-401_004 is 1.0 mm sheet instead of 1.8 (a thickness difference); FRAME-401_002 differs only in its mouse-hole corners (a cut-out detail)."
+    },
+    {
+      "group": "stringers",
+      "count": 9,
+      "members": [
+        "STRINGER-301_001",
+        "STRINGER-301_002",
+        "STRINGER-301_003",
+        "STRINGER-301_004",
+        "STRINGER-301_005",
+        "STRINGER-301_006",
+        "STRINGER-301_007",
+        "STRINGER-301_008",
+        "STRINGER-301_009"
+      ],
+      "note": "Rotated copies of one section. Stringer 3 has 2 extra flange holes (the pitch defect); stringer 6 has one web hole moved 5.2 mm (the edge-distance defect)."
+    },
+    {
+      "group": "rivets",
+      "note": "One shape per grip: RIVET-4-3.2 (skin to stringer, standard clip to stringer), RIVET-4-3.4 (standard clip to frame), RIVET-4-3.6 and RIVET-4-3.8 (the thick clips). Shanks differ by 0.2-0.6 mm in length, so a similarity search may group them together."
+    }
+  ],
+  "defects": [
+    {
+      "id": 1,
+      "type": "rivet_pitch",
+      "check": "skin-to-stringer rivet pitch",
+      "where": "STRINGER-301_003 (stringer 3), bay 2 between frames 2 and 3, x = 851.9..911.9",
+      "solids": [
+        "STRINGER-301_003",
+        "SKIN-001_001",
+        "RIVET-4-3.2_244",
+        "RIVET-4-3.2_245",
+        "RIVET-4-3.2_246",
+        "RIVET-4-3.2_247",
+        "RIVET-4-3.2_248",
+        "RIVET-4-3.2_249"
+      ],
+      "rivets": [
+        {
+          "name": "RIVET-4-3.2_244",
+          "x": 851.9,
+          "head_point": [
+            851.9,
+            -331.222,
+            1947.028
+          ]
+        },
+        {
+          "name": "RIVET-4-3.2_245",
+          "x": 863.9,
+          "head_point": [
+            863.9,
+            -331.222,
+            1947.028
+          ]
+        },
+        {
+          "name": "RIVET-4-3.2_246",
+          "x": 875.9,
+          "head_point": [
+            875.9,
+            -331.222,
+            1947.028
+          ]
+        },
+        {
+          "name": "RIVET-4-3.2_247",
+          "x": 887.9,
+          "head_point": [
+            887.9,
+            -331.222,
+            1947.028
+          ]
+        },
+        {
+          "name": "RIVET-4-3.2_248",
+          "x": 899.9,
+          "head_point": [
+            899.9,
+            -331.222,
+            1947.028
+          ]
+        },
+        {
+          "name": "RIVET-4-3.2_249",
+          "x": 911.9,
+          "head_point": [
+            911.9,
+            -331.222,
+            1947.028
+          ]
+        }
+      ],
+      "value_mm": 12.0,
+      "value_d": 3.0,
+      "nominal_mm": 20.0,
+      "nominal_d": 5.0,
+      "detail": "6 rivets at 12 mm (3D) pitch, 5 gaps; the neighbouring rivets are 20 mm away on either side."
+    },
+    {
+      "id": 2,
+      "type": "edge_distance",
+      "check": "rivet edge distance",
+      "where": "CLIP-101_023 at frame 3 / stringer 6, the leg on the stringer web",
+      "solids": [
+        "CLIP-101_023",
+        "RIVET-4-3.2_975",
+        "STRINGER-301_006"
+      ],
+      "rivet": "RIVET-4-3.2_975",
+      "head_point": [
+        1132.8,
+        170.668,
+        1949.947
+      ],
+      "leg_end_point": [
+        1128.0,
+        170.668,
+        1949.947
+      ],
+      "value_mm": 4.8,
+      "value_d": 1.2,
+      "nominal_mm": 10.0,
+      "nominal_d": 2.5,
+      "detail": "hole centre 4.8 mm (1.2D) from the leg end; every other clip and stringer-flange rivet is 10 mm (2.5D). The hole also moves 5.2 mm in the stringer web."
+    },
+    {
+      "id": 3,
+      "type": "thin_wall",
+      "check": "minimum wall thickness",
+      "where": "FRAME-401_004 (frame 4) at x = 1702",
+      "solids": [
+        "FRAME-401_004"
+      ],
+      "value_mm": 1.0,
+      "nominal_mm": 1.8,
+      "detail": "made from 1.0 mm sheet instead of 1.8 mm, same part number. Its clip rivets stay RIVET-4-3.4 (sized for 1.8 mm), so their shanks stand 0.8 mm further proud: a knock-on, not a separate defect."
+    },
+    {
+      "id": 4,
+      "type": "sharp_corner",
+      "check": "internal corner radius",
+      "where": "FRAME-401_002 (frame 2) at x = 634, all 9 mouse holes",
+      "solids": [
+        "FRAME-401_002"
+      ],
+      "value_mm": 0.0,
+      "nominal_mm": 6.0,
+      "mouse_holes": [
+        {
+          "stringer": 1,
+          "inner_corners": [
+            [
+              634.0,
+              -668.332,
+              1821.726
+            ],
+            [
+              634.0,
+              -635.951,
+              1833.338
+            ]
+          ]
+        },
+        {
+          "stringer": 2,
+          "inner_corners": [
+            [
+              634.0,
+              -509.244,
+              1872.438
+            ],
+            [
+              634.0,
+              -475.985,
+              1881.223
+            ]
+          ]
+        },
+        {
+          "stringer": 3,
+          "inner_corners": [
+            [
+              634.0,
+              -346.386,
+              1909.285
+            ],
+            [
+              634.0,
+              -312.495,
+              1915.178
+            ]
+          ]
+        },
+        {
+          "stringer": 4,
+          "inner_corners": [
+            [
+              634.0,
+              -180.963,
+              1931.995
+            ],
+            [
+              634.0,
+              -146.69,
+              1934.953
+            ]
+          ]
+        },
+        {
+          "stringer": 5,
+          "inner_corners": [
+            [
+              634.0,
+              -14.2,
+              1940.4
+            ],
+            [
+              634.0,
+              20.2,
+              1940.4
+            ]
+          ]
+        },
+        {
+          "stringer": 6,
+          "inner_corners": [
+            [
+              634.0,
+              152.668,
+              1934.437
+            ],
+            [
+              634.0,
+              186.941,
+              1931.48
+            ]
+          ]
+        },
+        {
+          "stringer": 7,
+          "inner_corners": [
+            [
+              634.0,
+              318.406,
+              1914.15
+            ],
+            [
+              634.0,
+              352.297,
+              1908.258
+            ]
+          ]
+        },
+        {
+          "stringer": 8,
+          "inner_corners": [
+            [
+              634.0,
+              481.786,
+              1879.69
+            ],
+            [
+              634.0,
+              515.045,
+              1870.906
+            ]
+          ]
+        },
+        {
+          "stringer": 9,
+          "inner_corners": [
+            [
+              634.0,
+              641.599,
+              1831.312
+            ],
+            [
+              634.0,
+              673.98,
+              1819.701
+            ]
+          ]
+        }
+      ],
+      "detail": "mouse-hole inner corners are sharp (no radius) instead of R6; 2 corners per hole, 18 in all. Corner points are at the web's -x face."
+    },
+    {
+      "id": 5,
+      "type": "near_duplicate",
+      "check": "similar parts / BOM",
+      "where": "CLIP-101_016 at frame 2 / stringer 8",
+      "solids": [
+        "CLIP-101_016",
+        "RIVET-4-3.8_001",
+        "RIVET-4-3.8_002",
+        "RIVET-4-3.6_001",
+        "RIVET-4-3.6_002"
+      ],
+      "value_mm": 2.0,
+      "nominal_mm": 1.6,
+      "detail": "2.0 mm sheet instead of 1.6 mm, same part number CLIP-101. Its rivets have a longer grip: RIVET-4-3.6 in the stringer leg and RIVET-4-3.8 in the frame leg (3.2 / 3.4 on standard clips)."
+    },
+    {
+      "id": 5,
+      "type": "near_duplicate",
+      "check": "similar parts / BOM",
+      "where": "CLIP-101_028 at frame 4 / stringer 2",
+      "solids": [
+        "CLIP-101_028",
+        "RIVET-4-3.8_003",
+        "RIVET-4-3.8_004",
+        "RIVET-4-3.6_003",
+        "RIVET-4-3.6_004"
+      ],
+      "value_mm": 2.0,
+      "nominal_mm": 1.6,
+      "detail": "2.0 mm sheet instead of 1.6 mm, same part number CLIP-101. Its rivets have a longer grip: RIVET-4-3.6 in the stringer leg and RIVET-4-3.8 in the frame leg (3.2 / 3.4 on standard clips)."
+    },
+    {
+      "id": 6,
+      "type": "bom_duplicate",
+      "check": "same shape, different part number",
+      "where": "CLIP-102_001 at frame 1 / stringer 4",
+      "solids": [
+        "CLIP-102_001"
+      ],
+      "value": "CLIP-102",
+      "nominal": "CLIP-101",
+      "detail": "geometrically identical to a standard CLIP-101 (1.6 mm, same holes) but carries its own part number."
+    }
+  ]
+}
