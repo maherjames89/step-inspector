@@ -1,7 +1,8 @@
 """Wall thickness of a solid, sampled over its surface, for heat maps and thin-wall queries.
 
 Method (see CLAUDE.md for why):
-  1. Mesh the solid's faces and subdivide to an even sample spacing (about TARGET_TRIANGLES).
+  1. Remesh the solid's faces evenly (about TARGET_TRIANGLES): flat faces in their plane, curved
+     faces in their surface coordinates (u, v), mapped back onto the exact surface.
   2. At each triangle centre (never on a face boundary, so no grazing rays), cast an exact ray
      straight inward with Open Cascade; the first exit is the local wall thickness. Exact on
      walls, pads, pockets and ramps.
@@ -84,18 +85,11 @@ def _inside(Q, A, B, C, eps=1e-9):
     return hit
 
 
-def _remesh_planar(P, T, h):
-    """Even triangles over a flat face: original vertices + boundary points every h + a hex grid
-    of spacing h inside, Delaunay, keep triangles whose centre is on the face (drops holes)."""
+def _remesh_2d(Q, T, h, sign=1.0):
+    """Even triangles over a face laid out flat in 2D (Q = its mesh vertices, T = its mesh):
+    original vertices + boundary points every h + a hex grid of spacing h inside, Delaunay, keep
+    triangles whose centre is on the face (drops holes), wound so their 2D area has `sign`."""
     from scipy.spatial import Delaunay
-    o = P[0]
-    nn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-    n = nn[np.argmax(np.linalg.norm(nn, axis=1))]
-    n = n / np.linalg.norm(n)
-    u = np.cross(n, [1, 0, 0] if abs(n[0]) < 0.9 else [0, 1, 0])
-    u /= np.linalg.norm(u)
-    v = np.cross(n, u)
-    Q = np.c_[(P - o) @ u, (P - o) @ v]
     A, B, C = Q[T[:, 0]], Q[T[:, 1]], Q[T[:, 2]]
     # boundary edges = edges used by one triangle
     E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
@@ -117,14 +111,61 @@ def _remesh_planar(P, T, h):
         G = G[d > 0.4 * h]
     Q2 = np.vstack([bnd, G])
     tri = Delaunay(Q2).simplices
-    keep = _inside(Q2[tri].mean(1), A, B, C)
-    tri = tri[keep]
-    # outward winding as in the original mesh
+    tri = tri[_inside(Q2[tri].mean(1), A, B, C)]
     a, b, c = Q2[tri[:, 0]], Q2[tri[:, 1]], Q2[tri[:, 2]]
-    flip = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) < 0
+    flip = ((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) * sign < 0
     tri[flip] = tri[flip][:, [0, 2, 1]]
-    P2 = o + Q2[:, :1] * u + Q2[:, 1:] * v
-    return P2, tri
+    return Q2, tri
+
+
+def _remesh_planar(P, T, h):
+    """A flat face, laid out in its own plane and remeshed evenly."""
+    o = P[0]
+    nn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    n = nn[np.argmax(np.linalg.norm(nn, axis=1))]
+    n = n / np.linalg.norm(n)
+    u = np.cross(n, [1, 0, 0] if abs(n[0]) < 0.9 else [0, 1, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    Q2, tri = _remesh_2d(np.c_[(P - o) @ u, (P - o) @ v], T, h)   # u x v = n: outward
+    return o + Q2[:, :1] * u + Q2[:, 1:] * v, tri
+
+
+def _remesh_curved(face, P, T, h):
+    """A curved face, laid out in its surface coordinates (u, v), scaled so a step in each is
+    about a millimetre, remeshed evenly there, and mapped back onto the exact surface. (Splitting
+    the mesher's long, thin strips instead turned one cylinder into 85,000 slivers.)
+    None if the mesh carries no surface coordinates."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.gp import gp_Vec
+    tri = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+    if tri is None or not tri.HasUVNodes() or tri.NbNodes() != len(P):
+        return None
+    UV = np.array([[tri.UVNode(i).X(), tri.UVNode(i).Y()] for i in range(1, tri.NbNodes() + 1)])
+    surf = BRepAdaptor_Surface(face)
+    # Millimetres per unit of u and of v, averaged over the mesh nodes.
+    pick = np.linspace(0, len(UV) - 1, min(len(UV), 60)).astype(int)
+    su = sv = 0.0
+    for u, v in UV[pick]:
+        p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+        surf.D1(float(u), float(v), p, du, dv)
+        su += du.Magnitude()
+        sv += dv.Magnitude()
+    su, sv = su / len(pick), sv / len(pick)
+    if su < 1e-9 or sv < 1e-9:
+        return None
+    Q = UV * [su, sv]
+    a, b, c = Q[T[:, 0]], Q[T[:, 1]], Q[T[:, 2]]
+    sign = np.sign(((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]).sum()) or 1.0
+    Q2, tri2 = _remesh_2d(Q, T, h, sign)          # keep the original (outward) winding
+    UV2 = Q2 / [su, sv]
+    P2 = np.empty((len(UV2), 3))
+    for i, (u, v) in enumerate(UV2):
+        q = surf.Value(float(u), float(v))
+        P2[i] = (q.X(), q.Y(), q.Z())
+    return P2, tri2
 
 
 def _is_planar(P, T):
@@ -143,11 +184,16 @@ def _face_meshes(model, solid, h):
             continue
         P = np.asarray(f["positions"], float).reshape(-1, 3)
         T = np.asarray(f["indices"], int).reshape(-1, 3)
-        if _is_planar(P, T) and _edges_len(P, T).max() > h:
-            P, T = _remesh_planar(P, T, h)
-        else:
-            P, T = _subdivide(P, T, h)
-        out.append((fid, P, T))
+        if _edges_len(P, T).max() > h:
+            if _is_planar(P, T):
+                P, T = _remesh_planar(P, T, h)
+            else:
+                P, T = _remesh_curved(model.faces[fid - 1], P, T, h) or _subdivide(P, T, h)
+        # Drop zero-area triangles (a mesher's slivers): no surface, no normal to cast a ray along.
+        a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+        T = T[np.linalg.norm(np.cross(b - a, c - a), axis=1) > 1e-12]
+        if len(T):
+            out.append((fid, P, T))
     return out
 
 
