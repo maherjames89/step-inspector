@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "thin-walls",
+  "title": "Thin Wall Check",
+  "description": "Checks a part's wall thickness heat map against a minimum thickness and zooms the view onto any region thinner than that.",
+  "inputs": [
+    {
+      "name": "part",
+      "kind": "solid",
+      "description": "The solid to check for thin walls."
+    },
+    {
+      "name": "min_wall",
+      "kind": "number",
+      "description": "Minimum acceptable wall thickness (mm).",
+      "default": 1
+    }
+  ],
+  "steps": [
+    {
+      "id": "wt",
+      "op": "wall_thickness",
+      "args": {
+        "of": "$inputs.part",
+        "highlight_max": "$inputs.min_wall"
+      }
+    },
+    {
+      "id": "zoom",
+      "for_each": "$wt.highlighted.regions",
+      "steps": [
+        {
+          "id": "f",
+          "op": "focus",
+          "args": {
+            "refs": "$item.box",
+            "padding": 2
+          }
+        }
+      ],
+      "collect": {
+        "center": "$item.center",
+        "size": "$item.size",
+        "min": "$item.min",
+        "area_mm2": "$item.surface_area_mm2"
+      }
+    }
+  ],
+  "table": "$zoom",
+  "created": "2026-12-06T12:22:55"
+}
