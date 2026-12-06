@@ -119,7 +119,9 @@ function highlightFaces(faceIds, label, opts = {}) {
 // nearest filtering, so the bands have crisp contour lines like a CAE plot.
 const HEAT_STOPS = ["#2c3fd1", "#1f8ff0", "#1cc8d8", "#2fc46e", "#a6d630", "#f4d21f", "#f5911e", "#e0362c"];
 const hiddenMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-let heat = null;   // { solidId, group, min, max, edges }
+let heat = null;
+const IN_RANGE_COLOR = "#d6352a";    // a highlighted thickness range: inside it
+const OUT_RANGE_COLOR = "#c2c6cd";   // ... and everything else   // { solidId, group, min, max, edges }
 
 function bandColors(n) {
   const out = [];
@@ -146,13 +148,30 @@ async function showHeatMap(parsed) {
   const data = await (await fetch(parsed.url)).json();
   clearHeatMap();
   if (!model) return;
-  const n = data.edges.length - 1;
-  const cols = bandColors(n);
-  const px = new Uint8Array(n * 4);
-  cols.forEach((c, i) => {
-    const s = c.clone().convertLinearToSRGB();
-    px.set([s.r * 255, s.g * 255, s.b * 255, 255], i * 4);
-  });
+  let n = data.edges.length - 1;
+  let cols = bandColors(n);
+  let px;
+  if (data.range) {
+    // A highlighted thickness range [lo, hi), either bound open: one texel per 1/256 of the
+    // thickness span, red inside the range, grey outside. The texture lookup is per pixel, so
+    // the red area ends exactly on the range's contours.
+    const [lo, hi] = data.range;
+    n = 256;
+    const inside = new THREE.Color(IN_RANGE_COLOR).convertLinearToSRGB();
+    const outside = new THREE.Color(OUT_RANGE_COLOR).convertLinearToSRGB();
+    px = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const v = Math.round((data.min + (data.max - data.min) * (i + 0.5) / n) * 100) / 100;   // 0.01 mm, as the tool
+      const c = (lo == null || v >= lo) && (hi == null || v < hi) ? inside : outside;
+      px.set([c.r * 255, c.g * 255, c.b * 255, 255], i * 4);
+    }
+  } else {
+    px = new Uint8Array(n * 4);
+    cols.forEach((c, i) => {
+      const s = c.clone().convertLinearToSRGB();
+      px.set([s.r * 255, s.g * 255, s.b * 255, 255], i * 4);
+    });
+  }
   const tex = new THREE.DataTexture(px, n, 1);
   tex.magFilter = tex.minFilter = THREE.NearestFilter;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -172,7 +191,8 @@ async function showHeatMap(parsed) {
     group.add(new THREE.Mesh(g, mat));
   }
   model.add(group);
-  heat = { solidId: data.solid_id, group, min: data.min, max: data.max, edges: data.edges };
+  heat = { solidId: data.solid_id, group, min: data.min, max: data.max, edges: data.edges,
+           range: data.range, pct: data.pct };
   applyAll();
   applyVisibility();
   renderHeatLegend(cols);
@@ -183,7 +203,7 @@ function renderHeatLegend(cols) {
   el.innerHTML = "";
   const head = document.createElement("div");
   head.className = "heat-head";
-  head.innerHTML = `<span>Thickness (mm)</span>`;
+  head.innerHTML = `<span>${heat.range ? "Wall thickness: highlighted" : "Thickness (mm)"}</span>`;
   const x = document.createElement("button");
   x.className = "clear";
   x.textContent = "Clear";
@@ -195,6 +215,22 @@ function renderHeatLegend(cols) {
   sub.className = "heat-sub";
   sub.textContent = name ? `${name} (solid:${heat.solidId})` : `solid:${heat.solidId}`;
   el.appendChild(sub);
+  if (heat.range) {
+    const [lo, hi] = heat.range;
+    const label = lo == null ? `under ${hi} mm` : hi == null ? `${lo} mm or more` : `${lo}–${hi} mm`;
+    const rows = [[IN_RANGE_COLOR, `${label}${heat.pct != null ? ` (${heat.pct}% of surface)` : ""}`],
+                  [OUT_RANGE_COLOR, "outside the range"]];
+    for (const [color, text] of rows) {
+      const row = document.createElement("div");
+      row.className = "legend-row";
+      row.innerHTML = `<span class="swatch"></span><span></span>`;
+      row.firstChild.style.background = color;
+      row.lastChild.textContent = text;
+      el.appendChild(row);
+    }
+    el.hidden = false;
+    return;
+  }
   for (let i = cols.length - 1; i >= 0; i--) {   // thickest on top
     const row = document.createElement("div");
     row.className = "legend-row";
@@ -781,7 +817,7 @@ function applyViewer(name, parsed) {
   }
   // Zoom the camera onto the box the server computed.
   if (name === "wall_thickness" && parsed.url) showHeatMap(parsed);
-  if (name === "focus") focusOn(parsed.center, parsed.radius, parsed.padding, parsed.face_ids, parsed.axis);
+  if (name === "focus" && parsed.center) focusOn(parsed.center, parsed.radius, parsed.padding, parsed.face_ids, parsed.axis);
   // Similar parts: matches in a palette color, near misses in a lighter shade of it.
   if (name === "find_similar") {
     if (!turnHasHighlighted) clearHighlights();

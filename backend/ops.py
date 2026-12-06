@@ -926,6 +926,10 @@ def focus(model, refs: list | str = "model", padding: float = 1.5) -> dict:
         lo = np.full(3, np.inf)
         hi = np.full(3, -np.inf)
         resolved = _refs(model, refs)
+        if not resolved:
+            # Nothing to show (e.g. a check that found no problems): leave the view as it is,
+            # so a saved workflow still runs on a part that passes.
+            return {"count": 0, "skipped": True, "notes": ["nothing to focus on; view unchanged"]}
         for r in resolved:
             shapes = ([model.faces[i - 1] for i in r["face_ids"]] if r["kind"] == "feature"
                       else [r["shape"]])
@@ -953,14 +957,20 @@ def focus(model, refs: list | str = "model", padding: float = 1.5) -> dict:
 
 
 @op
-def wall_thickness(model, of: str, thin_below: float = 0.0, bands: int = 8) -> dict:
-    """Wall-thickness heat map of one solid: measures the thickness all over its surface (a ray
-    straight in from each point to the far side) and shows it in the viewer as coloured bands
-    with a legend. Returns stats only: min/max/typical, the share of surface area in each band,
-    the thinnest faces, and thin_regions: located patches thinner than thin_below (default 95%
-    of the typical wall) with centre, size and box, largest first. With thin_below in mm it also
-    reports the total area and faces thinner than that. To show a region, focus on its box
-    corners; don't highlight whole faces (the heat map already shows where).
+def wall_thickness(model, of: str, highlight_min: float | None = None,
+                   highlight_max: float | None = None, bands: int = 8) -> dict:
+    """Wall thickness of one solid: measures it all over the surface (a ray straight in from
+    each point to the far side) and shows a heat map in the viewer. Returns stats only:
+    min/max/typical, the share of surface area in each band and the thinnest faces.
+    Highlight a thickness range with highlight_min and/or highlight_max (mm; the lower bound
+    included, the upper excluded, either may be left open): thin walls under 1.0 mm is
+    highlight_max=1.0, a 2-3 mm band is both, too thick over 10 mm is highlight_min=10. The
+    viewer then shows that range in red and the rest grey (thickness still on hover), and the
+    result gains `highlighted`: the range, its area and share of the surface, the faces it
+    touches, and its regions (located patches with centre, size, box and min/mean, largest
+    first). With no range the viewer shows thickness bands, and the result has thin_regions:
+    patches below 95% of the typical wall. To show a region, focus on its box corners; don't
+    highlight whole faces (the heat map already shows where).
     Side faces and hole walls take the thickness of the wall they belong to. On sloped faces
     the value is along the face normal (a ramp at 11 deg reads ~2% high)."""
     import time as _time
@@ -969,6 +979,11 @@ def wall_thickness(model, of: str, thin_below: float = 0.0, bands: int = 8) -> d
     r = _resolve(model, of)
     if r["kind"] != "solid":
         return {"error": "wall_thickness works on one solid: pass solid:N"}
+    lo_r = None if highlight_min is None else float(highlight_min)
+    hi_r = None if highlight_max is None else float(highlight_max)
+    if lo_r is not None and hi_r is not None and lo_r >= hi_r:
+        return {"error": f"highlight_min ({lo_r}) must be below highlight_max ({hi_r})"}
+    ranged = lo_r is not None or hi_r is not None
     sid = int(r["ref"].split(":")[1])
     t = th.compute(model, model.solid(sid))
     v, a = t["values"], t["areas"]
@@ -983,10 +998,14 @@ def wall_thickness(model, of: str, thin_below: float = 0.0, bands: int = 8) -> d
     faces = sorted(t["faces"], key=lambda f: f["min"])
     thinnest = [{"ref": f"face:{f['face_id']}", "min": round(f["min"], 3), "mean": round(f["mean"], 3)}
                 for f in faces[:5]]
+    mask = th.in_range(v, lo_r, hi_r) if ranged else None
+    pct = round(float(a[mask].sum()) / total * 100, 2) if ranged else None
     name = f"thickness-solid{sid}-{_time.strftime('%Y%m%d-%H%M%S')}.json"
     out_dir = Path(__file__).resolve().parent / ".work" / "thickness"
     out_dir.mkdir(parents=True, exist_ok=True)
+    # With a range the viewer highlights it in red and draws the rest grey.
     (out_dir / name).write_text(json.dumps({"solid_id": sid, "min": lo, "max": hi, "edges": edges.tolist(),
+                                            "range": [lo_r, hi_r] if ranged else None, "pct": pct,
                                             "faces": t["faces"]}))
     for old in sorted(out_dir.glob(f"thickness-solid{sid}-*.json"))[:-3]:
         old.unlink()
@@ -996,14 +1015,16 @@ def wall_thickness(model, of: str, thin_below: float = 0.0, bands: int = 8) -> d
            "min_at": t["min_at"], "min_face": f"face:{t['min_face']}", "bands": band_rows,
            "thinnest_faces": thinnest, "samples": t["samples"], "spacing_mm": round(t["spacing"], 2),
            "notes": [f"thickness {lo:.2f}-{hi:.2f} mm over {t['samples']} samples"]}
-    # Where the thin spots are: patches below thin_below, or below 95% of the typical wall.
-    limit = thin_below if thin_below > 0 else 0.95 * t["typical"]
-    out["thin_regions"] = {"below": round(limit, 3), "regions": th.regions(t, limit)}
-    if thin_below > 0:
-        sel = v < thin_below
-        out["thin_below"] = {"limit": thin_below, "area_mm2": round(float(a[sel].sum()), 1),
-                             "area_pct": round(float(a[sel].sum()) / total * 100, 2),
-                             "faces": [f"face:{f['face_id']}" for f in faces if f["min"] < thin_below][:50]}
+    if ranged:
+        out["highlighted"] = {
+            "range": [lo_r, hi_r], "area_mm2": round(float(a[mask].sum()), 1), "area_pct": pct,
+            "faces": [f"face:{int(f)}" for f in np.unique(t["face_of"][mask])][:50],
+            "regions": th.regions(t, lo_r, hi_r)}
+        out["notes"].append(f"{pct}% of the surface is in the highlighted range")
+    else:
+        # Where the thin spots are: patches below 95% of the typical wall.
+        limit = 0.95 * t["typical"]
+        out["thin_regions"] = {"below": round(limit, 3), "regions": th.regions(t, None, limit)}
     return out
 
 

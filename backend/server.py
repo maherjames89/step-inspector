@@ -38,7 +38,8 @@ find_similar), measure (center, distance, nearest, size, angle, gaps), relate (t
 group_by_line), aggregate (group_values, compute, filter_items, rank) and show (highlight,
 set_visibility, focus). wall_thickness(solid) measures thickness over a whole solid and shows a
 heat map in the viewer (use it for thickness / thin wall / "how thick" questions about a
-part; answer from its bands and thin_regions, describe where a region is from its centre and
+part; to point at a thickness range, such as walls under a limit, pass highlight_min /
+highlight_max; answer from its bands and thin_regions, or highlighted.regions with a range, describe where a region is from its centre and
 size, and don't highlight faces on top of the heat map). Geometry is named by
 refs: solid:N, face:N, edge:N, feature:S.N (a hole or boss, measured by its axis) or [x,y,z].
 Combine them for engineering questions and pass lists to cover many items in one call. Examples:

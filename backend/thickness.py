@@ -68,9 +68,20 @@ def _subdivide(P, T, h):
 def _inside(Q, A, B, C, eps=1e-9):
     """Boolean mask: which 2D points Q lie in any of the triangles (A[i], B[i], C[i])."""
     hit = np.zeros(len(Q), bool)
-    for a, b, c in zip(A, B, C):
-        lo, hi = np.minimum(np.minimum(a, b), c) - eps, np.maximum(np.maximum(a, b), c) + eps
-        cand = np.where(~hit & (Q >= lo).all(1) & (Q <= hi).all(1))[0]
+    if not len(Q):
+        return hit
+    # Index the points once; each triangle only looks at the points within its circle
+    # (scanning every point per triangle took 40 s on a skin with 1,000 rivet holes).
+    tree = cKDTree(Q)
+    ctr = (A + B + C) / 3
+    rad = np.max(np.stack([np.linalg.norm(A - ctr, axis=1), np.linalg.norm(B - ctr, axis=1),
+                           np.linalg.norm(C - ctr, axis=1)]), axis=0) + eps
+    near = tree.query_ball_point(ctr, rad)
+    for a, b, c, idx in zip(A, B, C, near):
+        if not idx:
+            continue
+        cand = np.asarray(idx)
+        cand = cand[~hit[cand]]
         if not len(cand):
             continue
         v0, v1, v2 = c - a, b - a, Q[cand] - a
@@ -318,12 +329,24 @@ def compute(model, solid):
             "values": vals, "areas": areas, "centers": ctrs, "face_of": faces, "samples": len(vals)}
 
 
-def regions(t, below, top=5):
-    """Connected patches of samples thinner than `below` (both skins of a thin web merge into
-    one patch). -> largest first: value range, surface area, bounding box, faces."""
+def in_range(values, lo=None, hi=None):
+    """Mask of values in [lo, hi): lower bound included, upper excluded; None = open. Values are
+    compared at 0.01 mm, so a nominal 3.0 mm wall measured as 2.9996 sits on the 3.0 boundary."""
+    values = np.round(values, 2)
+    mask = np.ones(len(values), bool)
+    if lo is not None:
+        mask &= values >= lo
+    if hi is not None:
+        mask &= values < hi
+    return mask
+
+
+def regions(t, lo=None, hi=None, top=5):
+    """Connected patches of samples whose thickness is in [lo, hi) (both skins of a thin web
+    merge into one patch). -> largest first: value range, surface area, bounding box, faces."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    sel = np.where(t["values"] < below)[0]
+    sel = np.where(in_range(t["values"], lo, hi))[0]
     if not len(sel):
         return []
     pts = t["centers"][sel]
