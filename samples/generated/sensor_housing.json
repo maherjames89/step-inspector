@@ -1,0 +1,144 @@
+{
+  "file": "sensor_housing.step",
+  "units": "mm",
+  "material": "Al 6061-T6, machined",
+  "envelope": [
+    120.0,
+    80.0,
+    40.0
+  ],
+  "nominal": {
+    "wall": 3.0,
+    "floor": 6.0,
+    "flange": 8.0,
+    "rib_1": 3.0,
+    "pocket_corner_radius": 4.0,
+    "bolt_hole": 5.5
+  },
+  "rules": {
+    "min_wall_mm": 1.0,
+    "min_edge_distance_D": 2.0,
+    "min_hole_spacing_D": 4.0,
+    "max_drill_depth_D": 6.0,
+    "min_internal_corner_radius_mm": 3.0
+  },
+  "compartments_x": {
+    "1": [
+      29.0,
+      48.400000000000006
+    ],
+    "2": [
+      51.400000000000006,
+      70.80000000000001
+    ],
+    "3": [
+      71.60000000000001,
+      91.0
+    ]
+  },
+  "holes": {
+    "left_a": {
+      "center": [
+        13.0,
+        15.0
+      ],
+      "diameter": 5.5,
+      "edge_distance": 13.0,
+      "edge_distance_D": 2.364
+    },
+    "left_b": {
+      "center": [
+        13.0,
+        65.0
+      ],
+      "diameter": 5.5,
+      "edge_distance": 13.0,
+      "edge_distance_D": 2.364
+    },
+    "left_extra": {
+      "center": [
+        13.0,
+        23.0
+      ],
+      "diameter": 5.5,
+      "edge_distance": 13.0,
+      "edge_distance_D": 2.364
+    },
+    "right_edge": {
+      "center": [
+        114.0,
+        15.0
+      ],
+      "diameter": 5.5,
+      "edge_distance": 6.0,
+      "edge_distance_D": 1.091
+    },
+    "right_b": {
+      "center": [
+        107.0,
+        65.0
+      ],
+      "diameter": 5.5,
+      "edge_distance": 13.0,
+      "edge_distance_D": 2.364
+    }
+  },
+  "ports": {
+    "port_ok": {
+      "x": 40.0,
+      "z": 3.0,
+      "diameter": 3.0,
+      "depth": 12.0,
+      "depth_D": 4.0
+    },
+    "port_deep": {
+      "x": 62.0,
+      "z": 3.0,
+      "diameter": 2.5,
+      "depth": 30.0,
+      "depth_D": 12.0
+    }
+  },
+  "defects": [
+    {
+      "id": 1,
+      "check": "minimum wall thickness",
+      "where": "rib 2 between compartments 2 and 3, x = 70.80..71.60",
+      "value_mm": 0.8,
+      "limit_mm": 1.0
+    },
+    {
+      "id": 2,
+      "check": "hole edge distance",
+      "where": "right flange hole at (114, 15), 6 mm from the X = 120 end",
+      "value_mm": 6.0,
+      "value_D": 1.09,
+      "limit_D": 2.0
+    },
+    {
+      "id": 3,
+      "check": "hole spacing",
+      "where": "left flange holes at (13, 15) and (13, 23)",
+      "value_mm": 8.0,
+      "value_D": 1.45,
+      "limit_D": 4.0
+    },
+    {
+      "id": 4,
+      "check": "drilled hole depth",
+      "where": "side port at x = 62, drilled 30 mm along Y from the Y = 0 face",
+      "diameter": 2.5,
+      "depth": 30.0,
+      "value_D": 12.0,
+      "limit_D": 6.0
+    },
+    {
+      "id": 5,
+      "check": "internal corner radius",
+      "where": "compartment 2 (x = 51.40..70.80), its 4 vertical corners",
+      "value_mm": 0.0,
+      "limit_mm": 3.0,
+      "others_mm": 4.0
+    }
+  ]
+}
