@@ -481,7 +481,8 @@ def get_features(model, of: str, kind: str = "") -> list:
 @op
 def adjacent(model, ref: str, surface_type: str = "") -> list:
     """Faces that share an edge with a face or feature (for a feature: the faces around it,
-    such as the plate faces a hole goes through). For an edge: the faces on either side.
+    such as the plate faces a hole goes through, not a blind hole's own bottom). For an edge:
+    the faces on either side.
     Optionally keep only one surface_type (e.g. "plane")."""
     r = _resolve(model, ref)
     if r["kind"] == "edge":
@@ -490,6 +491,12 @@ def adjacent(model, ref: str, surface_type: str = "") -> list:
         own = set(r["face_ids"])
         ids = sorted({f for fid in own for e in model.face_edges[fid]
                       for f in model.edge_faces.get(e, []) if f not in own})
+        if r["kind"] == "feature":
+            # A blind hole's flat bottom is bounded entirely by the hole: it is part of the
+            # hole, not a face it goes through (measuring edge distance to it measured the hole
+            # against itself).
+            own_edges = {e for fid in own for e in model.face_edges[fid]}
+            ids = [f for f in ids if not set(model.face_edges[f]) <= own_edges]
     else:
         return {"error": "adjacent needs a face, feature or edge reference."}
     rows = [{"ref": f"face:{i}", "type": g.surface_type(model.faces[i - 1])} for i in ids]
