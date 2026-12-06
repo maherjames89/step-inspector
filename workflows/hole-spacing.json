@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "name": "hole-spacing",
+  "title": "Hole Spacing Check",
+  "description": "Flags holes whose centre-to-centre spacing to their nearest neighbour is less than a minimum multiple of the larger hole's diameter, then highlights and frames the failing holes.",
+  "inputs": [
+    {
+      "name": "solid",
+      "kind": "solid",
+      "description": "The solid to check hole spacing on."
+    },
+    {
+      "name": "min_ratio",
+      "kind": "number",
+      "description": "Minimum allowed spacing as a multiple of the larger of the two hole diameters.",
+      "default": 4
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.solid",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "near",
+      "op": "nearest",
+      "args": {
+        "refs": "$holes.ref",
+        "among": "$holes.ref",
+        "mode": "center"
+      }
+    },
+    {
+      "id": "low",
+      "op": "filter_items",
+      "args": {
+        "items": "$near",
+        "condition": "distance < ${inputs.min_ratio} * max(diameter, nearest_diameter)"
+      }
+    },
+    {
+      "id": "show",
+      "op": "highlight",
+      "args": {
+        "refs": "$low.kept.ref",
+        "label": "${low.count} holes under ${inputs.min_ratio}D spacing"
+      }
+    },
+    {
+      "id": "frame",
+      "op": "focus",
+      "args": {
+        "refs": "$low.kept.ref"
+      }
+    }
+  ],
+  "table": "$low.kept",
+  "created": "2026-12-06T12:40:35"
+}
