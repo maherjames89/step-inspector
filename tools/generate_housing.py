@@ -5,10 +5,11 @@ Run:  uv run --project backend python tools/generate_housing.py
 Writes samples/generated/sensor_housing.step (+ .json answer key).
 
 The part (Al 6061-T6, machined from billet), mm, X along the length, Z up:
-  - body 68 x 80 x 40 (X 26..94), 3 mm walls, 6 mm floor, open on top, divided into three
+  - body 68 x 80 x 40 (X 26..94), 3 mm walls, 14 mm floor, open on top, divided into three
     pocket compartments by two ribs that run across it at full height
   - mounting flanges 26 x 80 x 8 at both ends (X 0..26 and 94..120), M5 clearance holes (5.5)
-  - two side ports drilled along Y into the floor, from the Y = 0 face
+  - two side ports drilled along Y into the floor from the Y = 0 face, centred in the floor
+    (7 mm from its bottom edge: 2.3 D and 2.8 D, so they pass the edge-distance check)
 
 Each check the showcase builds has exactly one planted problem; everything else passes with a
 margin, so a check that flags anything else is wrong:
@@ -30,7 +31,7 @@ OUT = Path(__file__).resolve().parent.parent / "samples" / "generated"
 L, W, H = 120.0, 80.0, 40.0          # overall envelope
 FLANGE_L, FLANGE_T = 26.0, 8.0       # each end flange: length along X, thickness
 BODY_X0, BODY_X1 = FLANGE_L, L - FLANGE_L
-WALL, FLOOR = 3.0, 6.0
+WALL, FLOOR = 3.0, 14.0             # a thick floor keeps the side ports 7 mm from its edges
 RIB1, RIB2 = 3.0, 0.8                # rib 2 is the planted thin wall
 CORNER_R = 4.0                       # pocket corner radius (compartments 1 and 3)
 BOLT_D = 5.5                         # M5 clearance
@@ -107,7 +108,9 @@ def main():
                       "edge_distance": round(edge_dist(x, y), 3),
                       "edge_distance_D": round(edge_dist(x, y) / BOLT_D, 3)} for k, (x, y) in HOLES.items()},
         "ports": {k: {"x": p["x"], "z": FLOOR / 2, "diameter": p["d"], "depth": p["depth"],
-                      "depth_D": round(p["depth"] / p["d"], 2)} for k, p in PORTS.items()},
+                      "depth_D": round(p["depth"] / p["d"], 2),
+                      "edge_distance": FLOOR / 2, "edge_distance_D": round(FLOOR / 2 / p["d"], 2)}
+                  for k, p in PORTS.items()},
         "defects": [
             {"id": 1, "check": "minimum wall thickness", "where": f"rib 2 between compartments 2 and 3, x = {C2[1]:.2f}..{C3[0]:.2f}",
              "value_mm": RIB2, "limit_mm": 1.0},
