@@ -564,6 +564,8 @@ def nearest(model, refs: list, among: list, mode: str = "center") -> list:
     """For each item in refs, the nearest other item in `among` and the distance (mm) to it.
     Items present in both lists are never paired with themselves. Typical use: spacing from
     each hole or part to its nearest neighbour (refs = among). Defaults to centre-to-centre.
+    For holes and bosses (feature refs) each row also has `diameter` and `nearest_diameter`,
+    so a spacing rule like "distance >= 4 x the larger diameter" needs no further lookups.
     """
     if mode not in ("gap", "center"):
         return {"error": 'mode must be "gap" or "center"'}
@@ -577,8 +579,13 @@ def nearest(model, refs: list, among: list, mode: str = "center") -> list:
             d = _measure(x, y, mode)
             if d and (best is None or d["distance"] < best["distance"]):
                 best = d
-        out.append({"ref": x["ref"], "nearest": best["b"] if best else None,
-                    "distance": best["distance"] if best else None, "mode": mode})
+        row = {"ref": x["ref"], "nearest": best["b"] if best else None,
+               "distance": best["distance"] if best else None, "mode": mode}
+        if "feature" in x:
+            row["diameter"] = x["feature"].get("diameter")
+            partner = next((y for y in rb if best and y["ref"] == best["b"]), None)
+            row["nearest_diameter"] = partner["feature"].get("diameter") if partner and "feature" in partner else None
+        out.append(row)
     return out
 
 

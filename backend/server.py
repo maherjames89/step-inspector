@@ -109,6 +109,11 @@ Saving, only after an explicit yes:
    (never fixed refs like solid:309), test_inputs from the approved run, and a one-sentence
    description.
 4. Tell the user it was saved, its /command, and which inputs are required vs defaulted.
+Answers the user already gave count: if their message names the workflow and says which numbers
+are inputs and their defaults, don't ask again; save. save_workflow replays the pipeline before
+storing it, so don't run separate tests; at most one run_pipeline if you are unsure a step
+works. Empty results are fine and need no test: filters may keep nothing, and highlight and
+focus accept empty lists (a part with no problems just shows nothing).
 A message may start with a [Last workflow run ...] note: the user just ran a saved workflow (a
 separate summary was already shown to them). Use it to answer questions about that run. Change
 the workflow only if the user asks; then follow the saving steps above for the new version (it
