@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "name": "edge-distance",
+  "title": "Hole edge-distance check",
+  "description": "Checks every hole on a part's centre distance to the nearest edge of the face it goes through, flags holes under a minimum ratio of that distance to the hole diameter, and highlights and zooms to the failures.",
+  "inputs": [
+    {
+      "name": "part",
+      "kind": "solid",
+      "description": "The solid to check"
+    },
+    {
+      "name": "min_ratio",
+      "kind": "number",
+      "description": "Minimum allowed ratio of edge distance to hole diameter",
+      "default": 2
+    }
+  ],
+  "steps": [
+    {
+      "id": "holes",
+      "op": "get_features",
+      "args": {
+        "of": "$inputs.part",
+        "kind": "hole"
+      }
+    },
+    {
+      "id": "rows",
+      "for_each": "$holes",
+      "steps": [
+        {
+          "id": "planes",
+          "op": "adjacent",
+          "args": {
+            "ref": "$item.ref",
+            "surface_type": "plane"
+          }
+        },
+        {
+          "id": "outline",
+          "op": "get_edges",
+          "args": {
+            "of": "$planes.ref",
+            "boundary": "outer"
+          }
+        },
+        {
+          "id": "d",
+          "op": "distance",
+          "args": {
+            "a": "$item.ref",
+            "b": "$outline.ref"
+          }
+        },
+        {
+          "id": "nearest_pair",
+          "op": "rank",
+          "args": {
+            "items": "$d.pairs",
+            "by": "distance",
+            "order": "asc",
+            "top": 1
+          }
+        }
+      ],
+      "collect": {
+        "ref": "$item.ref",
+        "center": "$item.center",
+        "diameter": "$item.diameter",
+        "margin": "$d.min",
+        "near_point": "$nearest_pair.ranked.0.point_b"
+      }
+    },
+    {
+      "id": "checked",
+      "op": "filter_items",
+      "args": {
+        "items": "$rows",
+        "condition": "margin / diameter < ${inputs.min_ratio}"
+      }
+    },
+    {
+      "id": "show",
+      "op": "highlight",
+      "args": {
+        "refs": "$checked.kept.ref",
+        "label": "${checked.count} holes under ${inputs.min_ratio}D edge margin"
+      }
+    },
+    {
+      "id": "zoom",
+      "op": "focus",
+      "args": {
+        "refs": [
+          "$checked.kept.ref",
+          "$checked.kept.near_point"
+        ],
+        "padding": 2.5
+      }
+    }
+  ],
+  "table": "$rows",
+  "created": "2026-12-06T12:30:27"
+}
