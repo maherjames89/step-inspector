@@ -4,7 +4,7 @@
 
 > Claude reasons. The tools measure. Workflows make it repeatable.
 
-By Maher James and Vivek Mohan. Built with [Claude Code](https://claude.com/claude-code).
+By Maher James. Built with [Claude Code](https://claude.com/claude-code).
 
 ---
 
@@ -25,7 +25,7 @@ Geometry Copilot answers them in a browser:
 | **Highlight and zoom** | "Zoom in on one of the pads so I can see its hole" | Tool results carry viewer actions: the browser highlights faces and moves the camera to a clear line of sight. |
 | **Wall-thickness heat map** | "Where is it thinnest?" | One exact ray per surface point (~64,000 rays, about 1.3 s), drawn as a banded heat map with a legend and a hover readout. |
 | **Similar parts** | Select a part, then "find all parts like this one" | Shape matching that ignores position, rotation and size and never uses names. 464 parts searched in 0.05 s. |
-| **Design checks** | Hole edge distance, pitch along rows | Compositions of generic tools: no check-specific code. |
+| **Design checks** | `/thin-walls`, `/edge-distance`, `/hole-spacing` on a machined housing | Saved workflows built from generic tools: no check-specific code. Each finds the one planted defect in the test part. |
 | **Reusable workflows** | "Save that as a workflow called hole-diameters" → `/hole-diameters` | Claude saves the steps it ran; anyone replays them on any part with no model in the loop, for about $0.003. |
 | **Export** | "Export the table as a CSV" | CSV/JSON download links appear in the chat. |
 | **Model tree** | Hide, show and isolate parts | Also available to Claude as a tool ("hide all bolts like this one"). |
@@ -34,21 +34,67 @@ Geometry Copilot answers them in a browser:
 
 ## Architecture
 
-![Architecture](demo/out/slides/architecture-1.png)
+```mermaid
+flowchart TB
+    UI["<b>Browser</b><br/>chat · Three.js viewer · model tree"]
 
+    subgraph APP["FastAPI app (one process)"]
+        direction TB
+        API["<b>api/</b> routers<br/>HTTP + server-sent events only"]
+        SVC["<b>services/</b><br/>scene · chat · workflow_runner"]
+        REG["<b>workspace.py</b><br/>ModelRegistry: parse each file once<br/>WorkspaceRegistry: one per tab"]
+        LLM["<b>llm/</b> LLMBackend interface<br/>run_turn · complete"]
+        TB["<b>toolbox.py</b> ToolHost<br/>tool specs · call · ToolError → error result"]
+        TE["<b>tool endpoint</b><br/>loopback + per-process token"]
+        PIPE["<b>pipeline.py · workflows.py</b><br/>saved workflows replay with no model"]
+        OPS["<b>ops/</b> 29 generic tools<br/>select · measure · relate · aggregate · show"]
+        ANA["<b>thickness.py · similarity.py</b><br/>heat maps · similar parts"]
+        MODEL["<b>model.py</b> Model<br/>stable IDs · meshes · features · fingerprint"]
+        K["<b>kernel/</b> the only code importing OCP<br/>load · topology · mesh · query · features"]
+    end
+
+    CC["Claude Code CLI<br/>(headless)"]
+    MCP["<b>mcp_server.py</b><br/>stateless MCP adapter"]
+    CAPI["Claude API<br/>(direct or OpenRouter)"]
+    OCC[("Open Cascade<br/>exact B-rep geometry")]
+
+    UI -- "upload · chat · /workflow" --> API
+    API -. "streamed events: text, tool calls, viewer actions" .-> UI
+    API --> SVC
+    SVC --> REG
+    SVC --> LLM
+    SVC --> PIPE
+    LLM -- "claude_code" --> CC
+    CC --> MCP
+    MCP -- "HTTP" --> TE
+    TE --> TB
+    LLM -- "claude_api" --> CAPI
+    LLM -- "claude_api: tools in-process" --> TB
+    TB --> OPS
+    PIPE --> OPS
+    OPS --> ANA
+    OPS --> MODEL
+    ANA --> MODEL
+    REG --> MODEL
+    MODEL --> K
+    K --> OCC
+
+    classDef claude stroke:#d97757,stroke-width:2px
+    classDef kernel stroke:#5b8dbf,stroke-width:2px
+    class CC,CAPI,LLM claude
+    class K,OCC kernel
 ```
-Browser (chat + Three.js viewer)
-   │  upload, chat, /workflow commands          ▲ streamed events (text, tool calls, viewer actions)
-   ▼                                            │
-App server (FastAPI, backend/api/) ─────────────┘
-   │  LLM layer (backend/llm/): one interface, pick a backend
-   ├── claude_code: Claude Code headless ── MCP server (backend/mcp_server.py) ── HTTP ──┐
-   └── claude_api:  Anthropic SDK, our own tool loop ───────────────── in-process ───┤
-                                       tools of one workspace (backend/toolbox.py) ◄┘
-                                       one tool per op in backend/ops/ 
-                                                         ▼
-                         Open Cascade (OCP) on that workspace's model (parsed once per file)
-```
+
+Each layer only calls the one below it:
+
+| Layer | Folder | Job |
+|---|---|---|
+| HTTP | `api/` | Routers that check input and stream server-sent events. No logic. |
+| Application | `services/` | Open a file, run a chat turn, run a saved workflow. No HTTP, so it is testable on its own. |
+| LLM | `llm/` | One interface (`run_turn`, `complete`) with two backends. Never imports the tools: it is handed a `ToolHost`. |
+| Tools | `toolbox.py`, `ops/`, `pipeline.py` | 29 generic geometry tools, and the runner that chains them. |
+| Analysis | `thickness.py`, `similarity.py`, `model.py` | Heat maps, shape matching, the loaded model with its stable IDs. |
+| Kernel | `kernel/` | The only code that touches Open Cascade. Everything above it gets plain lists and numpy arrays. |
 
 **The model sits behind an interface.** The app asks for two things: an agent turn with the geometry tools (`run_turn`), and a one-shot call with no tools for workflow summaries (`complete`). Every backend streams the same events, so the browser doesn't know which one answered.
 - **`claude_code`** (default) runs Claude Code headless, using your `claude` login.
@@ -112,6 +158,14 @@ Checked against a generated panel with known thickness: 2, 3 and 6 mm exactly.
 
 On the 464-part test panel, one selected shear tie finds 12 matches: 10 identical, and 2 near misses that are made from 2.0 mm sheet instead of 1.6 mm despite sharing a part number.
 
+### Engineering choices
+
+- **Tested against known answers.** The test parts are generated in code, so their correct answers are known exactly. 56 pytest tests check the tools, the saved workflows and the HTTP API against those answer keys, in about 10 seconds and with no model calls (a scripted LLM backend stands in).
+- **One way to report errors.** A tool raises `ToolError` with a message the model can act on. The tool box and the pipeline runner turn it into an error result in one place each; anything else is reported as a bug, with its type.
+- **Each file parsed once, one conversation per tab.** Models are cached by the SHA-256 of their bytes; every upload gets its own workspace ID, conversation and lock.
+- **The tool endpoint is locked down.** Claude Code's MCP server calls back into the app over HTTP. Only loopback callers with a per-process random token get in, and the token is passed in a private temp file, never on a command line.
+- **Stable IDs, checked.** Face, edge and solid IDs follow Open Cascade's explorer order. A fingerprint of that order lets tests prove two loads number the faces the same way.
+
 ---
 
 ## Run it
@@ -151,6 +205,12 @@ On `samples/generated/stringer_frame_panel.step`, select a shear tie (`TIE-201_0
 
 Every answer shows its time, cost and token use under it. A chat turn is cut off after 10 tool calls to keep cost in check.
 
+**Run the tests:**
+
+```bash
+uv run --project backend pytest tests
+```
+
 ## Test parts (synthetic, with answer keys)
 
 No suitable free assembly could be found, and we wanted parts with known answers. So the main test parts are **generated in code with CadQuery**, and each generator also writes an answer key (`.json`) so results can be checked.
@@ -160,6 +220,8 @@ No suitable free assembly could be found, and we wanted parts with known answers
 | `samples/generated/stringer_frame_panel.step` | 464-part fuselage-style panel: skin, stringers, frames, clips, shear ties, rivets, bolts, nuts | Near-duplicate ties (2.0 vs 1.6 mm), a 1.2D edge distance, a 2.5D rivet pitch |
 | `samples/generated/hole_plate.step` | 300 × 150 × 5 mm plate, 50 Ø6 holes | 14 holes under 2D edge distance, 32 under 4D pitch |
 | `samples/generated/floor_panel.step` | 600 × 400 mm panel, 3 mm plate, 8 pads, underside pocket | Thickness 2 / 3 / 6 mm, ramps 3→6 mm over 15 mm |
+| `samples/generated/sensor_housing.step` | Machined aluminium housing, 120 × 80 × 40 mm, three pockets, bolt-down flanges | One defect per check: a 0.8 mm rib, a hole at 1.09D edge distance, two holes 1.45D apart, a 12D-deep port, sharp pocket corners |
+| `samples/generated/fuselage_panel.step` (built locally, 66 MB) | Curved crown panel: skin, 9 stringers, 5 frames, 45 clips, 1,109 rivets | Close rivet pitch, a short edge distance, a thin frame under the same part number, mislabelled clips |
 
 To regenerate them (CadQuery is a dev-only dependency):
 
@@ -167,9 +229,7 @@ To regenerate them (CadQuery is a dev-only dependency):
 uv run --project backend python tools/generate_panel.py
 ```
 
-The same goes for `tools/generate_plate.py` and `tools/generate_floor_panel.py`.
-
-`samples/*.stp` are STEP Tools AP203 samples, and `samples/nist-step/` holds NIST PMI test parts (geometry only).
+The same goes for `tools/generate_plate.py`, `generate_floor_panel.py`, `generate_housing.py` and `generate_fuselage_panel.py`.
 
 ## Recording a demo
 
@@ -201,8 +261,9 @@ backend/
 frontend/          chat, Three.js viewer, model tree (plain ES modules, no build step)
 workflows/         saved workflows (JSON)
 tools/             generators for the synthetic test parts
-samples/           test STEP files and answer keys
-demo/              video recorder, diagrams, logo, script
+samples/generated/ synthetic test parts and their answer keys
+tests/             pytest suite (answer keys as the oracle)
+demo/              video recorder, diagrams, logo
 ```
 
 `CLAUDE.md` has deeper implementation notes and gotchas.
@@ -210,7 +271,7 @@ demo/              video recorder, diagrams, logo, script
 ## Limitations
 
 - **Claude's wording varies between runs.** The numbers come from tools, but the interpretation around them can differ, so check answers against the answer keys when it matters.
-- **One user, one loaded model at a time.** This is a local prototype.
+- **A local app.** Each browser tab gets its own workspace, but there are no user accounts, and the server keeps workspaces in memory (a restart asks you to drop the file in again).
 - **The chat needs Claude:** either a signed-in `claude` CLI or an API key. Saved workflows run without a model; only their two-line summary uses Haiku.
 
 ## What's next
@@ -219,5 +280,9 @@ demo/              video recorder, diagrams, logo, script
 - **Flange and bracket checks:** for L, Z and U brackets.
 - **A shared, signed-off workflow library.**
 - **Smart fallback:** hand a replay to Claude when it meets something new.
-- **More LLM backends:** other providers behind the same interface, and a mock backend for tests.
+- **More LLM backends:** other providers behind the same interface.
 - **A command-line runner for workflows,** so checks run headless inside PLM, CI and batch pipelines.
+
+## License
+
+MIT: see [LICENSE](LICENSE). Built on [Open Cascade](https://dev.opencascade.org/) through [OCP](https://github.com/CadQuery/OCP), [three.js](https://threejs.org/) and [FastAPI](https://fastapi.tiangolo.com/); the test parts are generated with [CadQuery](https://github.com/CadQuery/cadquery).
