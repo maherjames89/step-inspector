@@ -1,6 +1,6 @@
 # Rearchitecture plan
 
-Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: steps 1 (tests), 2 (registries, ToolContext, MCP over HTTP) and 3 (ops split, ToolError) are done. Delete or fold into `ARCHITECTURE.md` when done.
+Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: steps 1 (tests), 2 (registries, ToolContext, MCP over HTTP), 3 (ops split, ToolError) and 4 (kernel boundary) are done. Delete or fold into `ARCHITECTURE.md` when done.
 
 ## Decisions (agreed with the owner)
 
@@ -127,6 +127,7 @@ tests/
 3. **Split `ops.py`** into `tools/` (with a registry and typed viewer verbs); one error convention; no mid-file or in-function imports (a dependency-direction problem: `ops` imports `pipeline`/`workflows`, which are built on top of it).
    *Done as `backend/ops/` (`tools/` already holds the part generators). Typed viewer verbs moved to step 6, where the browser side changes with them. Imports are all top-level now, but `ops/meta.py` still imports `pipeline`/`workflows`; resolving that direction belongs with step 5 (services).*
 4. **Kernel boundary and domain types**: OCP only in `kernel/`; deduplicate with `IsSame`; add a model fingerprint; separate the viewer mesh from the analysis mesh.
+   *Done as `backend/kernel/` (load, topology, mesh, query, features); `geometry.py` is gone and nothing else imports OCP. `IsSame` was not needed: OCP 8's `hash()` already ignores orientation, and the two give identical results on the generated parts. The viewer mesh is now derived from the numpy analysis mesh (one meshing pass); output checked byte-identical to the old code on the housing and the stringer panel. Domain dataclasses (`Ref`, `Feature`) deferred: this step only moved code.*
 5. **Server into routers/services/config**; prompts into files.
 6. **Frontend split**: `protocol.js` + `store.js` first; remove the tool-name switch.
 7. `ARCHITECTURE.md` with decision records, GitHub Actions CI, README diagram.

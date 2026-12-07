@@ -5,16 +5,19 @@ plus the shared measuring helpers built on them.
 import re
 
 import numpy as np
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeVertex
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.BRepGProp import BRepGProp
-from OCP.gp import gp_Pnt
-from OCP.GProp import GProp_GProps
 
-import geometry as g
+from kernel import query
 
 from .registry import ToolError
+
+
+def rnd(x, n=3):
+    """A number rounded for a tool result (3 decimals: µm on mm lengths)."""
+    return round(float(x), n)
+
+
+def rnd_vec(v, n=3):
+    return [rnd(x, n) for x in v]
 
 
 def base_name(name: str) -> str:
@@ -41,15 +44,11 @@ def match_solids(solids, solid_ids, name_contains):
 #   [x, y, z]        a point (mm)          (a hole or boss; measured by its axis)
 # Lists are accepted wherever one reference is, so one call can cover many items.
 
-def make_vertex(p):
-    return BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, p))).Vertex()
-
-
 def resolve(model, ref):
     """Reference -> dict(kind, ref, shape, face_ids, [point], [axis], [feature])."""
     if isinstance(ref, (list, tuple)) and len(ref) == 3:
         p = [float(x) for x in ref]
-        return {"kind": "point", "ref": p, "shape": make_vertex(p), "face_ids": [], "point": p}
+        return {"kind": "point", "ref": p, "shape": query.make_vertex(p), "face_ids": [], "point": p}
     kind, _, rest = str(ref).strip().partition(":")
     kind = kind.lower()
     try:
@@ -70,8 +69,7 @@ def resolve(model, ref):
             f = model.features[f"feature:{rest.strip()}"]
             c, d, half = np.array(f["center"]), np.array(f["axis"]), f["length"] / 2
             p0, p1 = c - d * half, c + d * half
-            shape = (BRepBuilderAPI_MakeEdge(gp_Pnt(*p0), gp_Pnt(*p1)).Edge() if half > 1e-9
-                     else make_vertex(c))
+            shape = query.make_segment(p0, p1) if half > 1e-9 else query.make_vertex(c)
             return {"kind": "feature", "ref": f["ref"], "shape": shape, "face_ids": f["face_ids"],
                     "point": f["center"], "axis": f["axis"], "feature": f}
     except (ValueError, KeyError):
@@ -99,39 +97,27 @@ def resolve_many(model, refs):
     return [resolve(model, r) for r in flatten_refs(refs)]
 
 
-def mass_props(shape, kind):
-    p = GProp_GProps()
-    {"solid": BRepGProp.VolumeProperties_s, "face": BRepGProp.SurfaceProperties_s,
-     "edge": BRepGProp.LinearProperties_s}[kind](shape, p)
-    return p
-
-
 def distance_between(a, b):
-    ext = BRepExtrema_DistShapeShape(a["shape"], b["shape"])
-    if not ext.IsDone() or ext.NbSolution() == 0:
+    found = query.distance(a["shape"], b["shape"])
+    if found is None:
         return None
-    return {"a": a["ref"], "b": b["ref"], "distance": g._r(ext.Value()),
-            "point_a": g._vec(ext.PointOnShape1(1)), "point_b": g._vec(ext.PointOnShape2(1))}
+    d, pa, pb = found
+    return {"a": a["ref"], "b": b["ref"], "distance": rnd(d), "point_a": rnd_vec(pa), "point_b": rnd_vec(pb)}
 
 
 def direction_of(model, r):
     if r["kind"] == "feature":
         return np.array(r["axis"])
     if r["kind"] == "face":
-        info = g.face_info(0, r["shape"])
+        info = query.face_info(0, r["shape"])
         if "normal" in info:
             return np.array(info["normal"])
         if "axis" in info:
             return np.array(info["axis"])
     if r["kind"] == "edge":
-        c = BRepAdaptor_Curve(r["shape"])
-        t = c.GetType()
-        if (t.name if hasattr(t, "name") else str(t)).endswith("Line"):
-            d = c.Line().Direction()
-            return np.array([d.X(), d.Y(), d.Z()])
-        if (t.name if hasattr(t, "name") else str(t)).endswith("Circle"):
-            d = c.Circle().Axis().Direction()
-            return np.array([d.X(), d.Y(), d.Z()])
+        d = query.edge_direction(r["shape"])
+        if d is not None:
+            return d
     raise ToolError(f"{r['ref']} has no single direction (use a planar face, cylinder, straight "
                      f"edge, circle or feature).")
 
@@ -147,7 +133,7 @@ def plain(x):
     if isinstance(x, (np.integer, int)):
         return int(x)
     if isinstance(x, (np.floating, float)):
-        return g._r(float(x), 4)
+        return rnd(x, 4)
     return x
 
 

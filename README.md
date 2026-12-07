@@ -190,8 +190,9 @@ backend/
   config.py        paths the backend writes to
   pipeline.py      the pipeline language runner and standard step logs
   workflows.py     save, validate, load and replay workflows
-  model.py         the loaded model: shape, faces, edges, solids, lazy mesh and features
-  geometry.py      Open Cascade loading (XCAF, keeps names and assembly), tessellation, analysis
+  model.py         the loaded model: shape, faces, edges, solids, lazy meshes, fingerprint and features
+  kernel/          the only code importing Open Cascade: STEP loading (XCAF), topology and ID
+                   order, meshing (viewer + analysis meshes), measurements, cylindrical features
   thickness.py     wall-thickness sampling for the heat map
   similarity.py    shape similarity
 frontend/          chat, Three.js viewer, model tree (plain ES modules, no build step)

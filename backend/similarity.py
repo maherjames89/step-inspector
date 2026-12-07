@@ -17,10 +17,7 @@ import math
 import numpy as np
 from scipy.spatial import cKDTree
 
-from OCP.BRepGProp import BRepGProp
-from OCP.GProp import GProp_GProps
-
-import geometry as g
+from kernel import query
 
 N_DENSE = 3000          # surface samples per solid for the lookup tree
 N_QUERY = 400           # subset used as query points (coarse pose search uses the first N_COARSE)
@@ -43,14 +40,13 @@ MIRROR_MARGIN = 0.8     # mirrored fit must be 20% better than the best proper f
 TYPES = ["plane", "cylinder", "cone", "sphere", "torus"]
 
 
-def _triangles(mesh_by_face, face_ids):
+def _triangles(mesh, face_ids):
+    """Triangles (K x 3 x 3) of the given faces, from the analysis mesh {face ID: (P, T)}."""
     tris = []
     for fid in face_ids:
-        m = mesh_by_face.get(fid)
-        if m and m["indices"]:
-            p = np.asarray(m["positions"], dtype=float).reshape(-1, 3)
-            i = np.asarray(m["indices"], dtype=int).reshape(-1, 3)
-            tris.append(p[i])
+        if fid in mesh and len(mesh[fid][1]):
+            P, T = mesh[fid]
+            tris.append(P[T])
     return np.concatenate(tris) if tris else np.zeros((0, 3, 3))
 
 
@@ -69,23 +65,18 @@ def _sample(tris, rng, n):
     return pts, normals
 
 
-def describe(solid, mesh_by_face, faces):
-    """Descriptors and normalized point cloud for one solid (dict from geometry.structure)."""
-    props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(solid["shape"], props)
-    vol = abs(props.Mass())
-    tris = _triangles(mesh_by_face, solid["faceIds"])
+def describe(solid, mesh, faces):
+    """Descriptors and normalized point cloud for one solid (dict from kernel.topology.structure)."""
+    vol, centre, inertia = query.inertia(solid["shape"])
+    vol = abs(vol)
+    tris = _triangles(mesh, solid["faceIds"])
     if vol <= 0 or len(tris) == 0:
         return None
-    com = props.CentreOfMass()
-    m = props.MatrixOfInertia()
-    inertia = np.array([[m.Value(r, c) for c in (1, 2, 3)] for r in (1, 2, 3)])
     moments, axes = np.linalg.eigh(inertia)          # ascending moments, axes as columns
     if np.linalg.det(axes) < 0:
         axes[:, 2] *= -1
 
     rng = np.random.default_rng(SEED)
-    centre = np.array([com.X(), com.Y(), com.Z()])
     pts, normals = _sample(tris, rng, N_DENSE)
     pts = (pts - centre) @ axes
     # Size = RMS distance of the surface from the centre. Volume-based scale (V^(1/3)) made a
@@ -104,8 +95,8 @@ def describe(solid, mesh_by_face, faces):
     area_by_type = dict.fromkeys(TYPES + ["other"], 0.0)
     for fid in solid["faceIds"]:
         f = faces[fid - 1]
-        t = g.surface_type(f)
-        area_by_type[t if t in TYPES else "other"] += g.area(f)
+        t = query.surface_type(f)
+        area_by_type[t if t in TYPES else "other"] += query.area(f)
     total_area = sum(area_by_type.values()) or 1.0
 
     i, j = rng.integers(0, N_DENSE, D2_PAIRS), rng.integers(0, N_DENSE, D2_PAIRS)

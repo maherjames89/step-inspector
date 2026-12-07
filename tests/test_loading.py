@@ -6,7 +6,7 @@ and every tool rely on them being identical. These tests pin that down.
 
 from collections import Counter
 
-import geometry as g
+from kernel import query
 import ops
 from conftest import Model, SAMPLES, answer_key
 
@@ -40,6 +40,19 @@ def test_ids_are_stable_across_loads(housing):
     again = Model(str(SAMPLES / "sensor_housing.step"))
 
     def signature(m):
-        return [(g.surface_type(f), round(g.area(f), 3)) for f in m.faces]
+        return [(query.surface_type(f), round(query.area(f), 3)) for f in m.faces]
 
     assert signature(again) == signature(housing)
+    assert again.fingerprint == housing.fingerprint
+
+
+def test_fingerprint_tells_parts_apart(housing, hole_plate):
+    assert housing.fingerprint != hole_plate.fingerprint
+
+
+def test_viewer_mesh_is_the_analysis_mesh_rounded(housing):
+    fid = next(iter(housing.analysis_mesh))
+    P, T = housing.analysis_mesh[fid]
+    view = housing.mesh[fid]
+    assert view["indices"] == T.ravel().tolist()
+    assert max(abs(a - b) for a, b in zip(view["positions"], P.ravel())) <= 5e-5

@@ -4,10 +4,10 @@ import math
 
 import numpy as np
 
-import geometry as g
+from kernel import query
 
 from .measure import axis_vector, center_point, principal_axis
-from .refs import distance_between, plain, resolve, resolve_many
+from .refs import distance_between, plain, resolve, resolve_many, rnd
 from .registry import ToolError, op
 
 
@@ -63,7 +63,7 @@ def group_by_line(model, refs: list, tolerance: float = 1.0, direction: str | li
         proj = [float(np.dot(pts[k], d)) for k in order]
         rows.append({"row": len(rows) + 1, "count": len(order), "direction": plain(d),
                      "members": [items[k]["ref"] for k in order],
-                     "length": g._r(proj[-1] - proj[0]),
+                     "length": rnd(proj[-1] - proj[0]),
                      "center": plain(pts[order].mean(axis=0))})
         remaining = [k for k in remaining if k not in set(members)]
     sizes = sorted({r["count"] for r in rows}, reverse=True)
@@ -81,13 +81,13 @@ def touching(model, ref: str, tolerance: float = 0.05) -> list:
     r = resolve(model, ref)
     if r["kind"] != "solid":
         raise ToolError("touching needs a solid reference.")
-    bb = g.bounding_box(r["shape"])
+    bb = query.bounding_box(r["shape"])
     lo, hi = np.array(bb["min"]) - tolerance, np.array(bb["max"]) + tolerance
     out = []
     for s in model.solids:
         if f"solid:{s['id']}" == r["ref"]:
             continue
-        sb = g.bounding_box(s["shape"])
+        sb = query.bounding_box(s["shape"])
         if np.any(np.array(sb["min"]) > hi) or np.any(np.array(sb["max"]) < lo):
             continue
         d = distance_between(r, {"ref": f"solid:{s['id']}", "shape": s["shape"]})

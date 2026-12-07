@@ -17,7 +17,8 @@ from pydantic import BaseModel
 
 import llm
 import workflows
-import geometry
+from kernel import mesh as kmesh
+from kernel import query
 import ops
 import pipeline
 from model import Model
@@ -180,9 +181,9 @@ async def upload(file: UploadFile):
         "faceCount": len(model.faces),
         "solids": [{k: v for k, v in s.items() if k != "shape"} for s in model.solids],
         "loose": model.loose,
-        "faceTypes": [geometry.surface_type(f) for f in model.faces],
+        "faceTypes": [query.surface_type(f) for f in model.faces],
         "faces": list(model.mesh.values()),
-        "edges": geometry.discretize_edges(model.edges, model.bbox),
+        "edges": kmesh.edge_polylines(model.edges, model.bbox),
     }
 
 
@@ -192,7 +193,7 @@ def _ids(text: str) -> list[int]:
 
 def _face_infos(model: Model, ids: list[int]) -> list[dict]:
     faces = model.faces
-    return [geometry.face_info(i, faces[i - 1]) for i in ids if 1 <= i <= len(faces)]
+    return [query.face_info(i, faces[i - 1]) for i in ids if 1 <= i <= len(faces)]
 
 
 def _solid_infos(model: Model, ids: list[int]) -> list[dict]:
@@ -201,10 +202,10 @@ def _solid_infos(model: Model, ids: list[int]) -> list[dict]:
     for i in ids:
         if 1 <= i <= len(solids):
             s = solids[i - 1]
-            bb = geometry.bounding_box(s["shape"])
+            bb = query.bounding_box(s["shape"])
             out.append({"solid_id": i, "name": s["name"], "assembly": "/".join(s["path"]),
                         "faces": len(s["faceIds"]),
-                        "volume_mm3": round(geometry.volume_props(s["shape"])[0], 3),
+                        "volume_mm3": round(query.volume_props(s["shape"])[0], 3),
                         "size_xyz": [round(h - l, 3) for l, h in zip(bb["min"], bb["max"])]})
     return out
 
@@ -218,7 +219,7 @@ def face_details(ids: str, model: Model = Depends(get_model)):
 @app.get("/api/workspaces/{ws_id}/edges")
 def edge_details(ids: str, model: Model = Depends(get_model)):
     edges = model.edges
-    return [geometry.edge_info(i, edges[i - 1]) for i in _ids(ids) if 1 <= i <= len(edges)]
+    return [query.edge_info(i, edges[i - 1]) for i in _ids(ids) if 1 <= i <= len(edges)]
 
 
 class ChatIn(BaseModel):

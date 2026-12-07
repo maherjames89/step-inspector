@@ -7,9 +7,9 @@ import time
 
 import numpy as np
 
-import geometry as g
 import thickness as th
 from config import WORK_DIR
+from kernel import query
 
 from .refs import base_name, match_solids, plain, resolve, resolve_many
 from .registry import ToolError, op
@@ -73,7 +73,7 @@ def focus(model, refs: list | str = "model", padding: float = 1.5) -> dict:
             shapes = ([model.faces[i - 1] for i in r["face_ids"]] if r["kind"] == "feature"
                       else [r["shape"]])
             for sh in shapes:
-                b = g.bounding_box(sh)
+                b = query.bounding_box(sh)
                 lo, hi = np.minimum(lo, b["min"]), np.maximum(hi, b["max"])
         bb = {"min": lo.tolist(), "max": hi.tolist()}
         count = len(resolved)

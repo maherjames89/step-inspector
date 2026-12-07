@@ -1,9 +1,8 @@
 """Aggregate: group, compute, filter and rank lists of records (pass/fail lives here, not in the model)."""
 
-import geometry as g
 
 from .expressions import item_names, safe_eval
-from .refs import plain
+from .refs import plain, rnd
 from .registry import ToolError, op
 
 # --------------------------------------------------------------------------- aggregate
@@ -22,7 +21,7 @@ def group_values(model, values: list[float], tolerance: float = 0.01) -> list:
         cur.append(i)
     if cur:
         groups.append(cur)
-    return [{"value": g._r(sum(values[i] for i in grp) / len(grp), 4),
+    return [{"value": rnd(sum(values[i] for i in grp) / len(grp), 4),
              "min": values[grp[0]], "max": values[grp[-1]], "count": len(grp), "indices": grp}
             for grp in groups]
 
@@ -81,7 +80,7 @@ def rank(model, items: list, by: str, order: str = "asc", top: int = 0) -> dict:
         if prev is None or abs(value - prev) > 1e-9 * max(1.0, abs(value)):
             r = i                                      # standard competition ranking: 1, 1, 3
         prev = value
-        ranked.append({"rank": r, "value": g._r(value, 4), **it})
+        ranked.append({"rank": r, "value": rnd(value, 4), **it})
     ties = sum(1 for x in ranked if x["rank"] == 1)
     if top:
         ranked = ranked[:top]

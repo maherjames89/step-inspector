@@ -1,13 +1,10 @@
 """Overview: what is in the model (summary, part names, solids) and mass estimates."""
 
 import numpy as np
-from OCP.BRepAdaptor import BRepAdaptor_Surface
-from OCP.GeomAbs import GeomAbs_Plane
-from OCP.TopAbs import TopAbs_REVERSED
 
-import geometry as g
+from kernel import query
 
-from .refs import base_name, match_solids
+from .refs import base_name, match_solids, rnd, rnd_vec
 from .registry import ToolError, op
 
 MATERIALS_G_PER_CM3 = {
@@ -32,20 +29,20 @@ def get_model_summary(model) -> dict:
     don't say what a face is (B-spline faces can be ramps, blends or fillets): check with
     get_features / adjacent / size before naming it, or say you have not checked."""
     bb = model.bbox
-    vol, com = g.volume_props(model.shape)
-    area = g.area(model.shape)
+    vol, com = query.volume_props(model.shape)
+    area = query.area(model.shape)
     types: dict = {}
     extent: dict = {}
     for f in model.faces:
-        t = g.surface_type(f)
+        t = query.surface_type(f)
         types[t] = types.get(t, 0) + 1
         if t != "plane":
-            b = g.bounding_box(f)
+            b = query.bounding_box(f)
             lo, hi = extent.get(t, (np.full(3, np.inf), np.full(3, -np.inf)))
             extent[t] = (np.minimum(lo, b["min"]), np.maximum(hi, b["max"]))
     levels = _flat_levels(model)
     # Where the curved faces sit, e.g. "bspline: 32 faces, z 3.0..6.0" (between two levels).
-    curved = {t: {"faces": types[t], "spans": {a: [g._r(lo[k]), g._r(hi[k])] for k, a in enumerate("xyz")}}
+    curved = {t: {"faces": types[t], "spans": {a: [rnd(lo[k]), rnd(hi[k])] for k, a in enumerate("xyz")}}
               for t, (lo, hi) in extent.items()}
     structure = [f"{lv['at']} ({lv.get('facing', '')}): {lv['note']}" for lv in levels if "at" in lv]
     return {
@@ -55,13 +52,13 @@ def get_model_summary(model) -> dict:
         "faces": len(model.faces),
         # Plain statements first: what the flat faces say about the part's build-up.
         "structure": structure,
-        "mean_wall_estimate_mm": g._r(2 * vol / area) if vol > 0 else None,
+        "mean_wall_estimate_mm": rnd(2 * vol / area) if vol > 0 else None,
         "envelope": {"note": "overall extents including any raised features; NOT a wall thickness",
-                     "min": [g._r(x) for x in bb["min"]], "max": [g._r(x) for x in bb["max"]],
-                     "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])]},
-        "volume_mm3": g._r(vol),
-        "surface_area_mm2": g._r(area),
-        "center_of_mass": g._vec(com),
+                     "min": [rnd(x) for x in bb["min"]], "max": [rnd(x) for x in bb["max"]],
+                     "size_xyz": [rnd(h - l) for l, h in zip(bb["min"], bb["max"])]},
+        "volume_mm3": rnd(vol),
+        "surface_area_mm2": rnd(area),
+        "center_of_mass": rnd_vec(com),
         "face_types": types,
         "curved_faces": curved,
         "flat_levels": levels,
@@ -70,25 +67,21 @@ def get_model_summary(model) -> dict:
 
 def _flat_levels(model, top=8):
     """Planar faces grouped by (normal, offset along it): the levels a part is built from."""
-    total = g.area(model.shape) or 1.0
+    total = query.area(model.shape) or 1.0
     groups: dict = {}
     for i, f in enumerate(model.faces, 1):
-        s = BRepAdaptor_Surface(f)
-        if s.GetType() != GeomAbs_Plane:
+        pl = query.plane(f)
+        if pl is None:
             continue
-        pl = s.Plane()
-        d, o = pl.Axis().Direction(), pl.Location()
-        n = np.array([d.X(), d.Y(), d.Z()])
-        if f.Orientation() == TopAbs_REVERSED:
-            n = -n
-        off = float(np.dot(n, [o.X(), o.Y(), o.Z()]))
+        n, o = pl
+        off = float(np.dot(n, o))
         key = (tuple(np.round(n, 3)), round(off, 2))
-        a = g.area(f)
+        a = query.area(f)
         grp = groups.setdefault(key, {"normal": [float(x) + 0.0 for x in np.round(n, 3)],
                                       "offset": round(off, 3), "faces": 0, "area_mm2": 0.0})
         grp["faces"] += 1
         grp["area_mm2"] += a
-        b = g.bounding_box(f)
+        b = query.bounding_box(f)
         dims = sorted((np.array(b["max"]) - np.array(b["min"])).tolist(), reverse=True)[:2]
         grp.setdefault("_sizes", []).append(dims)
     out = sorted(groups.values(), key=lambda r: -r["area_mm2"])
@@ -118,8 +111,8 @@ def _flat_levels(model, top=8):
             d = round(r["offset"] - m["offset"], 3)
             where = (f"standing {abs(d)} mm proud of" if d > 0 else f"recessed {abs(d)} mm into the part from")
             sz = np.median(np.array(r["_sizes"]), axis=0)
-            each = f"each about {g._r(sz[0])} x {g._r(sz[1])} mm"
-            count = f"{r['faces']} separate faces, {each}" if r["faces"] > 1 else f"1 face, about {g._r(sz[0])} x {g._r(sz[1])} mm"
+            each = f"each about {rnd(sz[0])} x {rnd(sz[1])} mm"
+            count = f"{r['faces']} separate faces, {each}" if r["faces"] > 1 else f"1 face, about {rnd(sz[0])} x {rnd(sz[1])} mm"
             r["note"] = f"{where} the main {r.get('facing', 'parallel')} face ({count}, {r['area_mm2']} mm2 in total)"
     for r in out:
         r.pop("_sizes", None)
@@ -146,13 +139,13 @@ def list_solids(model, name_contains: str = "", limit: int = 100) -> list:
     solids = match_solids(model.solids, None, name_contains) if name_contains else model.solids
     out = []
     for s in solids[:limit]:
-        vol, com = g.volume_props(s["shape"])
-        bb = g.bounding_box(s["shape"])
+        vol, com = query.volume_props(s["shape"])
+        bb = query.bounding_box(s["shape"])
         out.append({
             "solid_id": s["id"], "ref": f"solid:{s['id']}", "name": s["name"],
             "assembly": "/".join(s["path"]),
-            "volume_mm3": g._r(vol), "center_of_mass": g._vec(com),
-            "size_xyz": [g._r(h - l) for l, h in zip(bb["min"], bb["max"])],
+            "volume_mm3": rnd(vol), "center_of_mass": rnd_vec(com),
+            "size_xyz": [rnd(h - l) for l, h in zip(bb["min"], bb["max"])],
             "faces": len(s["faceIds"]),
         })
     if len(solids) > limit:
@@ -170,9 +163,9 @@ def estimate_mass(model, material: str = "", density_g_per_cm3: float = 0.0) -> 
         if key not in MATERIALS_G_PER_CM3:
             raise ToolError(f"Unknown material '{material}'.", known=list(MATERIALS_G_PER_CM3))
         density_g_per_cm3 = MATERIALS_G_PER_CM3[key]
-    vol, _ = g.volume_props(model.shape)
+    vol, _ = query.volume_props(model.shape)
     grams = vol / 1000 * density_g_per_cm3
-    return {"volume_cm3": g._r(vol / 1000), "density_g_per_cm3": density_g_per_cm3,
-            "mass_g": g._r(grams, 1), "mass_kg": g._r(grams / 1000)}
+    return {"volume_cm3": rnd(vol / 1000), "density_g_per_cm3": density_g_per_cm3,
+            "mass_g": rnd(grams, 1), "mass_kg": rnd(grams / 1000)}
 
 

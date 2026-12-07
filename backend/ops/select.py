@@ -2,10 +2,8 @@
 Selectors return refs so their outputs chain into other ops.
 """
 
-from OCP.BRepTools import BRepTools
-
-import geometry as g
 import similarity
+from kernel import query, topology
 
 from .refs import base_name, resolve, resolve_many
 from .registry import ToolError, op
@@ -65,7 +63,7 @@ def get_faces(model, of: str = "model", surface_type: str = "", limit: int = 200
     ids = range(1, len(model.faces) + 1) if of == "model" else resolve(model, of)["face_ids"]
     out = []
     for i in ids:
-        info = g.face_info(i, model.faces[i - 1])
+        info = query.face_info(i, model.faces[i - 1])
         if surface_type and info["type"] != surface_type.lower():
             continue
         info["ref"] = f"face:{i}"
@@ -87,9 +85,8 @@ def get_edges(model, of: list, boundary: str = "all", limit: int = 500) -> list:
             if r["kind"] != "face":
                 raise ToolError(f'boundary="outer" needs face references, got {r["ref"]}.')
             if edge_id is None:
-                edge_id = {hash(e): i for i, e in enumerate(model.edges, start=1)}
-            wire = BRepTools.OuterWire_s(r["shape"])
-            new = [edge_id[hash(e)] for e in g._unique(wire, g.TopAbs_EDGE) if hash(e) in edge_id]
+                edge_id = topology.id_index(model.edges)
+            new = topology.outer_wire_edge_ids(r["shape"], edge_id)
         elif r["kind"] == "face":
             new = model.face_edges[int(r["ref"].split(":")[1])]
         elif r["kind"] == "solid":
@@ -99,7 +96,7 @@ def get_edges(model, of: list, boundary: str = "all", limit: int = 500) -> list:
         ids.extend(i for i in new if i not in ids)
     out = []
     for i in ids[:limit]:
-        info = g.edge_info(i, model.edges[i - 1])
+        info = query.edge_info(i, model.edges[i - 1])
         info["ref"] = f"edge:{i}"
         del info["edge_id"]
         out.append(info)
@@ -148,7 +145,7 @@ def adjacent(model, ref: str, surface_type: str = "") -> list:
             ids = [f for f in ids if not set(model.face_edges[f]) <= own_edges]
     else:
         raise ToolError("adjacent needs a face, feature or edge reference.")
-    rows = [{"ref": f"face:{i}", "type": g.surface_type(model.faces[i - 1])} for i in ids]
+    rows = [{"ref": f"face:{i}", "type": query.surface_type(model.faces[i - 1])} for i in ids]
     return [x for x in rows if not surface_type or x["type"] == surface_type.lower()]
 
 

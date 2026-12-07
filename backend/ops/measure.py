@@ -4,16 +4,16 @@ import math
 
 import numpy as np
 
-import geometry as g
+from kernel import query
 
 from .refs import (
     direction_of,
     distance_between,
     is_point,
-    mass_props,
     plain,
     resolve,
     resolve_many,
+    rnd,
 )
 from .registry import ToolError, op
 
@@ -25,15 +25,14 @@ MAX_PAIRS = 5000
 def center_point(r):
     if r["kind"] in ("point", "feature"):
         return np.array(r["point"], dtype=float)
-    c = mass_props(r["shape"], r["kind"]).CentreOfMass()
-    return np.array([c.X(), c.Y(), c.Z()])
+    return np.array(query.mass_props(r["shape"], r["kind"])["center"])
 
 
 def _measure(a, b, mode):
     """One distance between two resolved items, in the given mode."""
     if mode == "center":
         pa, pb = center_point(a), center_point(b)
-        return {"a": a["ref"], "b": b["ref"], "distance": g._r(float(np.linalg.norm(pa - pb))),
+        return {"a": a["ref"], "b": b["ref"], "distance": rnd(float(np.linalg.norm(pa - pb))),
                 "point_a": plain(pa), "point_b": plain(pb)}
     return distance_between(a, b)
 
@@ -120,15 +119,15 @@ def size(model, refs: list) -> list:
     for r in resolve_many(model, refs):
         k = r["kind"]
         if k == "solid":
-            bb = g.bounding_box(r["shape"])
-            dims = [g._r(h - l) for l, h in zip(bb["min"], bb["max"])]
-            row = {"volume": g._r(mass_props(r["shape"], "solid").Mass()), "area": g._r(g.area(r["shape"])),
+            bb = query.bounding_box(r["shape"])
+            dims = [rnd(h - l) for l, h in zip(bb["min"], bb["max"])]
+            row = {"volume": rnd(query.mass_props(r["shape"], "solid")["mass"]), "area": rnd(query.area(r["shape"])),
                    "size_xyz": dims, "dims_sorted": sorted(dims, reverse=True)}
         elif k == "face":
-            info = g.face_info(0, r["shape"])
+            info = query.face_info(0, r["shape"])
             row = {key: info[key] for key in ("type", "area", "diameter") if key in info}
         elif k == "edge":
-            info = g.edge_info(0, r["shape"])
+            info = query.edge_info(0, r["shape"])
             row = {key: info[key] for key in ("type", "length", "diameter") if key in info}
         elif k == "feature":
             f = r["feature"]
@@ -147,7 +146,7 @@ def angle(model, a: str, b: str) -> dict:
     da, db = direction_of(model, resolve(model, a)), direction_of(model, resolve(model, b))
     cos = float(np.clip(np.dot(da, db) / (np.linalg.norm(da) * np.linalg.norm(db)), -1, 1))
     deg = math.degrees(math.acos(cos))
-    return {"a": a, "b": b, "angle": g._r(deg, 2), "acute": g._r(min(deg, 180 - deg), 2)}
+    return {"a": a, "b": b, "angle": rnd(deg, 2), "acute": rnd(min(deg, 180 - deg), 2)}
 
 
 def axis_vector(model, direction):
@@ -188,13 +187,13 @@ def gaps(model, refs: list) -> dict:
     pairs = []
     for k1, k2 in zip(order, order[1:]):
         row = {"a": items[k1]["ref"], "b": items[k2]["ref"],
-               "distance": g._r(float(np.linalg.norm(pts[k2] - pts[k1])))}
+               "distance": rnd(float(np.linalg.norm(pts[k2] - pts[k1])))}
         for key, k in (("diameter_a", k1), ("diameter_b", k2)):
             if "feature" in items[k]:
                 row[key] = items[k]["feature"]["diameter"]
         pairs.append(row)
     vals = [p["distance"] for p in pairs]
     return {"count": len(items), "pairs": pairs, "min": min(vals), "max": max(vals),
-            "mean": g._r(sum(vals) / len(vals)), "direction": plain(d)}
+            "mean": rnd(sum(vals) / len(vals)), "direction": plain(d)}
 
 
