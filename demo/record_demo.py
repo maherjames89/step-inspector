@@ -1,13 +1,21 @@
-"""Record a demo video of STEP Inspector with Playwright.
+"""Record the STEP Inspector demo video with Playwright.
 
-The app must already be running (see CLAUDE.md). This script drives the real app: it loads
-the generated sample parts, types the prompts, waits for Claude's real answers, and overlays a
-title card, scenario cards and captions. Each run spends real Claude usage (about $0.35 for a
-full take; see DEMO_SCRIPT.md).
+The story: a supplier sends a machined housing. The designer gets the facts, verifies the walls
+against the 1 mm rule, saves that check as a workflow, re-runs it on the supplier's revision B
+with no model in the loop, pulls a hole table, and finally checks a 1,169-part fuselage panel for
+parts whose shape and part number disagree. Claude supplies measured facts; the designer decides.
 
-    uv run --with playwright python demo/record_demo.py                # all scenarios
-    uv run --with playwright python demo/record_demo.py --only 1       # scenario 1 only
+The app must already be running (see CLAUDE.md), and the fuselage panel must be built
+(tools/generate_fuselage_panel.py). The script drives the real app: it loads the generated parts,
+types the prompts, waits for Claude's real answers, and overlays cards and captions. A full take
+spends real Claude usage (roughly $0.50).
+
+    uv run --with playwright python demo/record_demo.py                # the whole story
+    uv run --with playwright python demo/record_demo.py --only 2 3     # some scenes (dry runs)
     uv run --with playwright python demo/record_demo.py --url http://localhost:8001
+
+While recording, the saved /thin-walls workflow is moved aside so the wall check is saved fresh
+on camera; afterwards it is put back and the workflow saved on camera is removed.
 
 The video is written to demo/out/ as .mp4 (1920x1080). Waits for Claude are sped up FAST x
 in the edit, with a badge on screen while they play fast; the raw .webm is kept next to it.
@@ -23,7 +31,10 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "samples" / "generated"
+WORKFLOWS = ROOT / "workflows"
 LOGO = (Path(__file__).resolve().parent / "logo" / "b-cube-bubble.svg").read_text()
+REPO_URL = "github.com/maherjames89/step-inspector"
+SAVED_NAME = "wall-check"        # the workflow saved on camera
 OUT = Path(__file__).resolve().parent / "out"
 W, H = 1280, 720            # browser viewport: smaller than the video, so text reads larger
 VIDEO = (1920, 1080)
@@ -54,13 +65,65 @@ OVERLAY_JS = """
       background: rgba(20,20,18,.85); color: #fff; font: 600 15px -apple-system, system-ui, sans-serif;
       opacity: 0; transition: opacity .2s; pointer-events: none; }
     #demoFast.on { opacity: 1; }
+    #demoFlow { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 46px; background: #1d1d1b; color: #f6f6f4;
+      font-family: -apple-system, "Segoe UI", system-ui, sans-serif; opacity: 0; transition: opacity .6s;
+      pointer-events: none; }
+    #demoFlow.on { opacity: 1; }
+    #demoFlow .head { text-align: center; }
+    #demoFlow .k { font-size: 16px; letter-spacing: .18em; text-transform: uppercase; color: #c96442; }
+    #demoFlow .t { font-size: 40px; font-weight: 700; margin-top: 8px; }
+    #demoFlow .row { display: flex; align-items: stretch; gap: 0; }
+    #demoFlow .node { width: 196px; padding: 16px 16px 18px; border-radius: 14px; border: 2px solid #3a3a36;
+      background: #262624; opacity: .25; transform: translateY(8px); transition: opacity .5s, transform .5s, border-color .5s; }
+    #demoFlow .node.lit { opacity: 1; transform: none; }
+    #demoFlow .node.claude.lit { border-color: #d97757; }
+    #demoFlow .node.kernel.lit { border-color: #5b8dbf; }
+    #demoFlow .node.off.lit { opacity: .45; border-style: dashed; }
+    #demoFlow .node.off .h { text-decoration: line-through; }
+    #demoFlow .h { font-size: 19px; font-weight: 700; margin-bottom: 4px; }
+    #demoFlow .who { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #9a988f; margin-bottom: 10px; }
+    #demoFlow .d { font-size: 14px; line-height: 1.4; color: #d6d4cc; }
+    #demoFlow .d code { font: 600 13px ui-monospace, Menlo, monospace; color: #f0b199; word-break: break-word; }
+    #demoFlow .node.kernel .d code { color: #9cc0e6; }
+    #demoFlow .arrow { width: 38px; display: flex; align-items: center; justify-content: center; color: #6d6b64;
+      font-size: 24px; opacity: 0; transition: opacity .4s; }
+    #demoFlow .arrow.lit { opacity: 1; }
+    #demoFlow .foot { font-size: 22px; color: #c9c8c1; opacity: 0; transition: opacity .6s; }
+    #demoFlow .foot.lit { opacity: 1; }
   `;
   document.head.appendChild(css);
   const card = document.createElement('div'); card.id = 'demoCard';
   card.innerHTML = '<div class="logo"></div><div class="k"></div><div class="t"></div><div class="s"></div>';
   const cap = document.createElement('div'); cap.id = 'demoCap';
   const fast = document.createElement('div'); fast.id = 'demoFast'; fast.textContent = '⏩ %dx speed';
-  document.body.append(card, cap, fast);
+  const flow = document.createElement('div'); flow.id = 'demoFlow';
+  document.body.append(card, cap, fast, flow);
+  // A flow diagram: nodes light up left to right, `step` ms apart, then the footer.
+  window.demoFlow = (spec, step) => {
+    flow.innerHTML = '';
+    const head = document.createElement('div'); head.className = 'head';
+    head.innerHTML = '<div class="k"></div><div class="t"></div>';
+    head.querySelector('.k').textContent = spec.kicker; head.querySelector('.t').textContent = spec.title;
+    const row = document.createElement('div'); row.className = 'row';
+    const lit = [];
+    spec.nodes.forEach((n, i) => {
+      if (i) { const a = document.createElement('div'); a.className = 'arrow'; a.textContent = '→'; row.append(a); lit.push(a); }
+      const el = document.createElement('div'); el.className = 'node ' + (n.kind || '');
+      el.innerHTML = '<div class="h"></div><div class="who"></div><div class="d"></div>';
+      el.querySelector('.h').textContent = n.h; el.querySelector('.who').textContent = n.who || '';
+      el.querySelector('.d').innerHTML = n.d;        // trusted: written in this script
+      row.append(el); lit.push(el);
+    });
+    const foot = document.createElement('div'); foot.className = 'foot'; foot.textContent = spec.foot || '';
+    flow.append(head, row, foot); lit.push(foot);
+    flow.classList.add('on');
+    // arrows light with the node after them
+    let k = 0;
+    lit.forEach((el, i) => { if (!el.classList.contains('arrow')) k++;
+      setTimeout(() => el.classList.add('lit'), 500 + (el.classList.contains('arrow') ? k : k - 1) * step); });
+  };
+  window.demoFlowOff = () => flow.classList.remove('on');
   window.demoFast = (on) => fast.classList.toggle('on', on);
   window.demoCard = (k, t, s, logo) => {
     const l = card.querySelector('.logo'); l.innerHTML = logo || ''; l.classList.toggle('on', !!logo);
@@ -81,6 +144,8 @@ class Demo:
         self.t0 = t0            # wall-clock time the video started
         self.fast = []          # (start, end) seconds of the video to speed up
         self.marks = {}         # named moments (seconds into the raw video)
+        self.loaded = None      # file currently in the app
+        self.tools = []         # tool calls of the last answer, in order
 
     def overlay(self):
         self.page.evaluate(OVERLAY_JS.replace("%d", str(FAST)))
@@ -98,6 +163,14 @@ class Demo:
         if not keep:
             self.page.evaluate("() => demoCardOff()")
             time.sleep(0.7)
+
+    def flow(self, spec, step=1.1, hold=3.0):
+        """The tool-call flow diagram: nodes light up one by one, then it fades out."""
+        self.page.evaluate("([s, ms]) => demoFlow(s, ms)", [spec, int(step * 1000)])
+        n = len(spec["nodes"])
+        time.sleep(0.6 + 0.5 + n * step + hold)
+        self.page.evaluate("() => demoFlowOff()")
+        time.sleep(0.7)
 
     def caption(self, text):
         self.page.evaluate("(t) => demoCaption(t)", text)
@@ -127,8 +200,9 @@ class Demo:
         self.page.set_input_files("#picker", str(SAMPLES / name))
         self.page.evaluate("() => document.body.classList.remove('dragging')")
         self.page.wait_for_function("(n) => document.getElementById('fileLabel').textContent === n", arg=name,
-                                    timeout=60000)
-        self.page.wait_for_function("() => !document.getElementById('stats').hidden", timeout=60000)
+                                    timeout=120000)          # the fuselage panel takes ~15 s
+        self.page.wait_for_function("() => !document.getElementById('stats').hidden", timeout=120000)
+        self.loaded = name
         if silent:
             if self.page.is_visible("#treeCollapse"):
                 self.page.click("#treeCollapse")
@@ -176,6 +250,7 @@ class Demo:
     def ask(self, text, timeout=120):
         """Type like a person, send, and wait until Claude's answer is finished."""
         n = self.page.locator(".meta").count()
+        n_tools = self.page.locator(".tool").count()
         self.page.click("#input")
         self.page.type("#input", text, delay=45)
         time.sleep(0.4)
@@ -191,65 +266,16 @@ class Demo:
         self.page.evaluate("() => demoFast(false)")
         self.fast.append((start, time.time() - self.t0))
         time.sleep(1.0)
+        self.tools = self.page.evaluate(
+            "(k) => [...document.querySelectorAll('.tool summary code')].slice(k).map(c => c.textContent.trim())",
+            n_tools)
         return self.page.locator(".meta").last.inner_text()
 
-
-def scenario_1(d: Demo):
-    d.card("Scenario 1", "Part overview", "Drop in a STEP file and ask about it.", hold=2.5)
-    d.load("floor_panel.step")
-    d.orbit(dx=380, dy=40, seconds=3)
-    d.caption("Ask instead of clicking through CAD menus.")
-    meta = d.ask("Tell me about this part")
-    time.sleep(4)
-    d.caption(None)
-    meta2 = d.ask("Zoom in on one of the pads so I can see its hole")
-    time.sleep(1.5)
-    d.orbit(dx=-260, dy=-30, seconds=3)
-    time.sleep(2)
-    return [meta, meta2]
-
-
-def scenario_2(d: Demo):
-    d.scenario_open("Scenario 2", "Wall thickness", "Where is the part thinnest?",
-                    setup=lambda: d.load("floor_panel.step", silent=True))
-    d.caption("Every point is measured with an exact ray through the part, not estimated.")
-    meta = d.ask("Show me a wall thickness heat map. Where is it thinnest?")
-    time.sleep(2.5)
-    d.caption(None)
-    # Claude zooms to the thin region, so it sits in the middle: read the value there.
-    d.hover(0.45, 0.5)
-    time.sleep(1.5)
-    d.hover(0.55, 0.45, seconds=1.5)
-    time.sleep(1.5)
-    d.orbit(dx=-300, dy=40, seconds=3)
-    d.hover(0.5, 0.5)
-    time.sleep(2.5)
-    return [meta]
-
-
-def scenario_3(d: Demo):
-    # The workflow is created on camera, so start without it.
-    (ROOT / "workflows" / "hole-diameters.json").unlink(missing_ok=True)
-    d.scenario_open("Scenario 3", "Reusable workflows", "Work it out with Claude once, save it, reuse it anywhere.")
-    d.load("hole_plate.step",
-           in_tree=lambda: d.page.locator("#treeBody .label", has_text="PLATE-300x150").first.click())
-    d.caption("First time: Claude builds the extraction from the geometry tools.")
-    meta = d.ask("List every hole with its diameter and centre position, and export the table as a CSV.",
-                 timeout=240)
-    time.sleep(2.0)
-    d.caption("Save it: the same steps become a workflow, with the part as an input.")
-    meta2 = d.ask("Save that as a workflow called hole-diameters, with the part as an input.", timeout=240)
-    time.sleep(2.0)
-    d.caption(None)
-    d.load("floor_panel.step",
-           in_tree=lambda: d.page.locator("#treeBody .label", has_text="FLOOR-PANEL-600x400").first.click())
-    d.caption("Run it on a different part: same steps, no model in the loop, under 1¢.")
-    meta3 = d.ask("/hole-diameters")
-    d.page.keyboard.press("Escape")
-    time.sleep(4.0)
-    d.caption(None)
-    time.sleep(1.0)
-    return [meta, meta2, meta3]
+    def show_tools(self, seconds=3.0):
+        """Caption naming the tools Claude chose for the last answer, in order."""
+        if self.tools:
+            self.caption("Claude chose: " + " → ".join(self.tools))
+            time.sleep(seconds)
 
 
 def select_in_tree(d: Demo, label):
@@ -258,34 +284,179 @@ def select_in_tree(d: Demo, label):
     row.click()
 
 
-def scenario_4(d: Demo):
-    d.scenario_open("Scenario 4", "Assemblies and similar parts", "Find parts by their shape, not their name.")
-    d.load("stringer_frame_panel.step", in_tree=lambda: select_in_tree(d, "TIE-201_001"))
-    d.caption("A 464-part fuselage panel. One shear tie is selected.")
+def select_part(d: Demo, label):
+    """Open the model tree, select a part, close the tree again."""
+    if d.page.is_visible("#treeExpand"):
+        d.page.click("#treeExpand")
+    select_in_tree(d, label)
+    time.sleep(1.0)
+    if d.page.is_visible("#treeCollapse"):
+        d.page.click("#treeCollapse")
+
+
+HOUSING, REV_B, FUSELAGE = "sensor_housing.step", "sensor_housing_rev_b.step", "fuselage_panel.step"
+HOUSING_PART = "SENSOR-HOUSING-120x80"
+
+
+def ensure(d: Demo, name, part=None):
+    """For scenes recorded on their own: load what the scene expects, behind no show."""
+    if d.loaded != name:
+        d.load(name, silent=True)
+        if part:
+            select_part(d, part)
+
+
+ASK_FLOW = {
+    "kicker": "Under the hood", "title": "How that question ran",
+    "nodes": [
+        {"h": "You ask", "who": "designer",
+         "d": "“What are the overall size, volume and mass in aluminium 6061?”"},
+        {"h": "Claude picks a tool", "who": "LLM", "kind": "claude",
+         "d": "<code>estimate_mass</code><br><code>{material: aluminium_6061}</code>"},
+        {"h": "Tool server", "who": "MCP", "kind": "kernel",
+         "d": "Forwards the call to the app: local only, token checked"},
+        {"h": "Open Cascade", "who": "CAD kernel", "kind": "kernel",
+         "d": "Measures the exact B-rep:<br><code>120 × 80 × 40 mm<br>138,435 mm³<br>373.8 g</code>"},
+        {"h": "Answer", "who": "LLM + viewer", "kind": "claude",
+         "d": "Claude writes up the measured numbers; the 3D view shows what they're about"},
+    ],
+    "foot": "The LLM chooses the tools. Every number comes from the kernel.",
+}
+
+REPLAY_FLOW = {
+    "kicker": "The replay", "title": f"/{SAVED_NAME} on revision B",
+    "nodes": [
+        {"h": "You run it", "who": "designer", "d": f"<code>/{SAVED_NAME}</code><br>on the selected part"},
+        {"h": "Claude", "who": "not used", "kind": "claude off", "d": "The steps were composed once, when it was saved"},
+        {"h": "Saved steps", "who": "workflow file", "kind": "kernel",
+         "d": "<code>wall_thickness</code><br><code>{of: part, highlight_max: 1}</code>"},
+        {"h": "Open Cascade", "who": "CAD kernel", "kind": "kernel", "d": "Same measurement, same result every time"},
+        {"h": "Result", "who": "table + viewer", "kind": "kernel",
+         "d": "A small model only writes the two-line summary: $0.002"},
+    ],
+    "foot": "Composed once by the LLM. Replayed without it.",
+}
+
+
+def scene_1(d: Demo):
+    """Hook, then the facts about the part."""
+    d.scenario_open("Design review", "A supplier part just arrived.",
+                    "Check it against our rules before sign-off.")
+    d.load(HOUSING, in_tree=lambda: select_in_tree(d, HOUSING_PART))
+    d.orbit(dx=380, dy=40, seconds=3)
+    d.caption("Drop in the STEP file and ask. No CAD licence needed.")
+    meta = d.ask("What are the overall size, volume and mass in aluminium 6061?")
+    d.caption("Every number is measured on the exact geometry.")
+    time.sleep(3)
+    d.caption(None)
+    d.flow(ASK_FLOW)
+    return [meta]
+
+
+def scene_2(d: Demo):
+    """Verify the walls against the 1 mm rule."""
+    ensure(d, HOUSING, HOUSING_PART)
+    d.caption("Rule: minimum wall 1.0 mm.")
+    meta = d.ask("Show the wall thickness and highlight anything under 1 mm.")
+    d.show_tools()
+    d.caption("Rib 2 measures 0.8 mm: under the 1.0 mm limit.")
+    time.sleep(2.0)
+    d.hover(0.5, 0.5)
+    time.sleep(1.5)
+    d.orbit(dx=-260, dy=30, seconds=3)
+    time.sleep(1.5)
+    d.caption(None)
+    return [meta]
+
+
+def scene_3(d: Demo):
+    """Save the check as a workflow."""
+    ensure(d, HOUSING, HOUSING_PART)
+    if "s2" not in d.marks:
+        scene_2(d)                    # saving needs the check in the conversation
+    d.caption("Do it once, then save it as a reusable check.")
+    meta = d.ask(f"Save that as a workflow called {SAVED_NAME}: the part is an input, "
+                 "keep 1 mm as the default limit.", timeout=240)
+    d.caption(f"/{SAVED_NAME} is saved: replayed and verified before storing.")
+    time.sleep(3.0)
+    d.caption(None)
+    return [meta]
+
+
+def scene_4(d: Demo):
+    """The supplier's revision B: re-run the saved check with no model in the loop."""
+    d.card("Two days later", "Revision B arrives.", "Re-run the saved check.", hold=2.0)
+    d.load(REV_B, in_tree=lambda: select_in_tree(d, HOUSING_PART))
+    d.caption("Same steps, no model in the loop: the same input always gives the same result.")
+    meta = d.ask(f"/{SAVED_NAME}")
+    d.page.keyboard.press("Escape")
+    d.caption("Revision B: no wall under 1.0 mm.")
+    time.sleep(3.5)
+    d.caption(None)
+    d.flow(REPLAY_FLOW)
+    return [meta]
+
+
+def scene_5(d: Demo):
+    """Pull a hole table: facts the designer can check against the drill-depth rule."""
+    ensure(d, REV_B, HOUSING_PART)
+    d.caption("Pull the facts: every hole, as a table.")
+    meta = d.ask("List every hole with its diameter, depth and depth-to-diameter ratio, "
+                 "and export the table as a CSV.", timeout=240)
+    d.show_tools()
+    d.caption("Side port: Ø2.5 mm, 30 mm deep, 12D. Table exported as CSV.")
+    time.sleep(4.0)
+    d.caption(None)
+    return [meta]
+
+
+def scene_6(d: Demo):
+    """At assembly scale: shape vs part number."""
+    d.scenario_open("Assembly check", "1,169 parts.", "Do shapes and part numbers agree?",
+                    setup=lambda: d.load(FUSELAGE, silent=True))
+    select_part(d, "CLIP-101_001")
+    d.caption("A curved fuselage panel. One clip, CLIP-101, is selected.")
     time.sleep(2.0)
     d.caption(None)
     meta = d.ask("Find all parts like this one and show only those.")
-    d.caption("Matched by shape alone: the part names are never used.")
+    d.show_tools(2.5)
+    d.caption("45 parts share this shape, matched without names. One is numbered CLIP-102.")
     d.zoom(clicks=2)
     time.sleep(1.5)
-    d.orbit(dx=180, dy=0, seconds=2.5)
     d.caption(None)
-    meta2 = d.ask("Are they all exactly the same?")
-    d.caption("10 identical, 2 near misses.")
-    time.sleep(3.0)
+    meta2 = d.ask("Do all the CLIP-101 parts have the same volume? List any that don't, "
+                  "and compare their wall thickness with this clip.", timeout=240)
+    d.show_tools()
+    d.caption("Same part number, different part: two CLIP-101s are 2.0 mm sheet, the rest 1.6 mm.")
+    time.sleep(5.0)
     d.caption(None)
-    meta3 = d.ask("What's different about the two near misses?")
-    d.caption("Same part number, different part: 2.0 mm sheet instead of 1.6 mm.")
-    time.sleep(4.5)
-    d.caption(None)
-    d.card("", "STEP Inspector", "Claude reasons. The tools measure. Workflows make it repeatable.",
-           hold=4.0, logo=True, keep=True)
-    return [meta, meta2, meta3]
+    d.card("", "STEP Inspector", "Claude reads the question. The tools measure. You decide.",
+           hold=3.0, logo=True, keep=True)
+    d.card("Open source · MIT", "STEP Inspector", REPO_URL, hold=3.5, logo=True, keep=True)
+    return [meta, meta2]
 
 
-SCENARIOS = {1: scenario_1, 2: scenario_2, 3: scenario_3, 4: scenario_4}
-# Diagram clip played before a scenario when the take starts with it (speed).
-INTROS = {2: ("architecture-2.mp4", 1.25), 3: ("architecture-3.mp4", 1.25)}
+SCENES = {1: scene_1, 2: scene_2, 3: scene_3, 4: scene_4, 5: scene_5, 6: scene_6}
+
+
+class SavedWorkflowsSetAside:
+    """Move /thin-walls aside (the wall check is saved on camera) and drop any earlier
+    /wall-check; restore /thin-walls and remove the on-camera save afterwards."""
+
+    def __enter__(self):
+        self.hidden = OUT / "hidden-thin-walls.json"
+        src = WORKFLOWS / "thin-walls.json"
+        if src.exists():
+            shutil.move(src, self.hidden)
+        (WORKFLOWS / f"{SAVED_NAME}.json").unlink(missing_ok=True)
+        return self
+
+    def __exit__(self, *exc):
+        if self.hidden.exists():
+            shutil.move(self.hidden, WORKFLOWS / "thin-walls.json")
+        saved = WORKFLOWS / f"{SAVED_NAME}.json"
+        if saved.exists():
+            shutil.move(saved, OUT / f"{SAVED_NAME}-saved-on-camera.json")
 
 
 def speed_up(src, dest, fast, factor=FAST, start=0.0):
@@ -308,36 +479,15 @@ def speed_up(src, dest, fast, factor=FAST, start=0.0):
                    check=True)
 
 
-def splice(video, at, insert, dest, insert_speed=1.5):
-    """dest = video[0:at] + insert (played insert_speed x faster) + video[at:]."""
-    graph = (f"[0:v]split[v0][v1];[v0]trim=end={at:.3f},setpts=PTS-STARTPTS,setsar=1[a];"
-             f"[1:v]setpts=(PTS-STARTPTS)/{insert_speed},fps=30,scale={VIDEO[0]}:{VIDEO[1]},setsar=1[m];"
-             f"[v1]trim=start={at:.3f},setpts=PTS-STARTPTS,setsar=1[b];[a][m][b]concat=n=3:v=1:a=0[out]")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-i", str(insert),
-                    "-filter_complex", graph, "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-crf", "18", str(dest)], check=True)
-
-
-def prepend(intro, speed, video, dest):
-    """dest = intro (played `speed` x faster) + video."""
-    graph = (f"[0:v]setpts=(PTS-STARTPTS)/{speed},fps=30,scale={VIDEO[0]}:{VIDEO[1]},setsar=1[a];"
-             f"[1:v]setpts=PTS-STARTPTS,setsar=1[b];[a][b]concat=n=2:v=1:a=0[out]")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(intro), "-i", str(video),
-                    "-filter_complex", graph, "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                    "-crf", "18", str(dest)], check=True)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://localhost:8000")
-    ap.add_argument("--only", type=int, nargs="*", help="scenario numbers to record")
+    ap.add_argument("--only", type=int, nargs="*", help="scene numbers to record (dry runs)")
     ap.add_argument("--no-title", action="store_true")
-    ap.add_argument("--no-architecture", action="store_true",
-                    help="don't splice demo/out/architecture-1.mp4 in after the title card")
     args = ap.parse_args()
     OUT.mkdir(exist_ok=True)
-    which = args.only or sorted(SCENARIOS)
-    with sync_playwright() as p:
+    which = args.only or sorted(SCENES)
+    with sync_playwright() as p, SavedWorkflowsSetAside():
         browser = p.chromium.launch(args=["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"])
         ctx = browser.new_context(viewport={"width": W, "height": H}, color_scheme="light",
                                   record_video_dir=str(OUT / "raw"),
@@ -349,15 +499,14 @@ def main():
         d = Demo(page, t0)
         d.overlay()
         if not args.no_title:
-            d.card("", "STEP Inspector", "A STEP file analyzer that lets you ask questions about a 3D model.",
+            d.card("", "STEP Inspector", "Ask a CAD model questions. Get measured answers.",
                    hold=0, logo=True, keep=True, instant=True)
             d.marks["start"] = d.now() + 0.2      # the video starts on the title card
             time.sleep(3.0)
-            d.marks["title_end"] = d.now()        # splice point, with a margin: the video clock
-            time.sleep(0.8)                       # runs a little ahead of ours
         log = []
         for n in which:
-            log += SCENARIOS[n](d)
+            log += SCENES[n](d)
+            d.marks[f"s{n}"] = d.now()
         video = page.video.path()
         ctx.close()
         browser.close()
@@ -367,17 +516,6 @@ def main():
     mp4 = raw.with_suffix(".mp4")
     start = d.marks.get("start", 0.0)
     speed_up(raw, mp4, d.fast, start=start)
-    arch = OUT / "architecture-1.mp4"
-    if "title_end" in d.marks and arch.exists() and not args.no_architecture:
-        spliced = mp4.with_name(mp4.stem + "-full.mp4")
-        splice(mp4, d.marks["title_end"] - start, arch, spliced, insert_speed=1.0)
-        mp4 = spliced
-    first = which[0]
-    if args.no_title and first in INTROS and not args.no_architecture and (OUT / INTROS[first][0]).exists():
-        clip, speed = INTROS[first]
-        full = mp4.with_name(mp4.stem + "-full.mp4")
-        prepend(OUT / clip, speed, mp4, full)
-        mp4 = full
     print("video:", mp4, "(raw:", raw.name + ")")
     print("sped up:", [(round(a, 1), round(b, 1)) for a, b in d.fast])
     for m in log:

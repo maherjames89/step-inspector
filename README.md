@@ -1,32 +1,57 @@
 # STEP Inspector
 
-**A STEP file analyzer that lets you ask questions about a 3D model.** Drop a STEP file into the web app, see it in 3D, and ask in plain English. Claude plans and explains; a set of Open Cascade geometry tools does every measurement; the 3D viewer highlights and zooms to what the answer is about.
+**An exploration: what happens when an LLM can call a CAD kernel?** Drop a STEP file into the web app, see it in 3D, and ask in plain English. Claude chooses which geometry tools to run, Open Cascade does every measurement, and the 3D viewer shows what the answer is about.
 
-> Claude reasons. The tools measure. Workflows make it repeatable.
+> The LLM composes. The kernel measures. Workflows replay without the LLM.
 
 By Maher James. Built with [Claude Code](https://claude.com/claude-code).
 
 ---
 
-## The problem
+## The question
 
-Engineers, reviewers and buyers receive STEP files every day and ask the same questions: *how thick is it here, are these holes too close to the edge, how many of these parts are really the same?* Answering them today means opening a heavy, licensed CAD tool and clicking through features by hand.
+LLMs can't measure geometry: asked how thick a wall is, a model will guess. CAD kernels measure exactly, but only answer the question you already know how to ask. This project explores what happens when you put the two together, under four rules:
 
-STEP Inspector answers them in a browser:
+- **The LLM never produces a number.** Every value comes from a deterministic tool call on the exact B-rep geometry, and the answer shows which tools ran.
+- **The LLM composes; the tools stay generic.** 29 small operations (select, measure, relate, aggregate, show) cover questions nobody wrote code for. A design check is a composition, not a new feature.
+- **Reasoning is captured once, then replayed without the LLM.** A multi-step answer can be saved as a workflow that reruns on any part, deterministically, for a fraction of a cent.
+- **It verifies; it doesn't decide.** Results are measured facts, and pass/fail against the user's own limits. Conclusions and design changes stay with the engineer.
 
-- **No licensed CAD software.** It is built on Open Cascade, an open-source geometry kernel.
-- **No format lock-in.** It reads STEP (ISO 10303), the neutral format every CAD tool exports.
+Everything runs on open tools: Open Cascade as the kernel, STEP (ISO 10303) as the input.
 
-## What it does
+## What the experiment shows
+
+A design review played through on generated parts whose correct answers are known (see [Test parts](#test-parts-synthetic-with-answer-keys)):
+
+| Step | Asked | Result |
+|---|---|---|
+| Get facts | "What are the overall size, volume and mass in aluminium 6061?" | 120 × 80 × 40 mm, 138.4 cm³, 374 g. One tool call, 5 s. |
+| Verify a rule | "Show the wall thickness and highlight anything under 1 mm." | About 63,000 exact rays. Rib 2 lights up red at 0.8 mm. |
+| Capture it | "Save that as a workflow called wall-check: the part is an input, keep 1 mm as the default limit." | `/wall-check` is saved, after a replay confirms it reproduces the result. |
+| Replay without the LLM | `/wall-check` on the supplier's revision B | Thinnest wall 1.2 mm, nothing flagged. 5 s, $0.002 (only the two-line summary uses a model). |
+| Pull a table | "List every hole with its diameter, depth and depth-to-diameter ratio, and export the table as a CSV." | 7 holes; the Ø2.5 side port is 30 mm deep (12D). CSV download. |
+| Scale up | On a 1,169-part fuselage panel, select a clip: "Find all parts like this one", then "Do all the CLIP-101 parts have the same volume? … compare their wall thickness with this clip." | 45 parts share the shape, one numbered CLIP-102. Two CLIP-101s have 24% more volume than the other 42: 2.0 mm sheet instead of 1.6 mm. |
+
+Every one of those findings is planted in a generated part, and the test suite checks that the tools find it.
+
+## What I learned
+
+- **Narrow questions get exact answers.** "Size, volume and mass" is one tool call and always right. "Tell me about this part" makes the model interpret the part's flat levels, and on a pocketed housing it miscounted the pockets. The tools were right; the open-ended reading of them was not.
+- **One tool's blind spot is another tool's job.** Shape similarity compares outlines after scaling, by design, so a 2.0 mm clip matches a 1.6 mm one. The mismatch is caught by measured checks: volume per part number, then wall thickness against a normal clip (2.0 mm vs 1.6 mm). Composition covers what a single tool misses.
+- **Round trips cost more than geometry.** The tools run in milliseconds; the time goes to the model's sequential calls. Sending a known sequence as one pipeline cut an edge-margin check from 14 round trips (37 s) to 1 (13 s). Letting the model plan whole chains ahead was inconclusive: without a typed schema per step, it guesses argument names.
+- **Big data has to skip the model.** A wall-thickness map is about 2 MB; Claude gets a 1 KB summary with located thin regions, and the map goes straight to the viewer.
+- **Engineers notice 0.02 mm.** Once a part is meshed, Open Cascade's default bounding box pads by the mesh tolerance, so a 120 mm part read 120.02 mm. The kernel now uses the exact box.
+
+## Capabilities
 
 | Feature | Example | How |
 |---|---|---|
-| **Ask about a part** | "Tell me about this part" | Claude combines generic tools (faces, features, sizes, levels) and answers with measured numbers. |
-| **Highlight and zoom** | "Zoom in on one of the pads so I can see its hole" | Tool results carry viewer actions: the browser highlights faces and moves the camera to a clear line of sight. |
-| **Wall-thickness heat map** | "Where is it thinnest?" | One exact ray per surface point (~64,000 rays, about 1.3 s), drawn as a banded heat map with a legend and a hover readout. |
+| **Ask about a part** | "What are the overall size, volume and mass in aluminium 6061?" | Claude combines generic tools and answers with measured numbers. |
+| **Highlight and zoom** | "Highlight the flange bolt holes" | Tool results carry viewer actions: the browser highlights faces and moves the camera to a clear line of sight. |
+| **Wall-thickness heat map** | "Show the wall thickness and highlight anything under 1 mm." | One exact ray per surface point (about 60,000 rays, around 1 s), drawn as a banded heat map with a legend and a hover readout. |
 | **Similar parts** | Select a part, then "find all parts like this one" | Shape matching that ignores position, rotation and size and never uses names. 464 parts searched in 0.05 s. |
 | **Design checks** | `/thin-walls`, `/edge-distance`, `/hole-spacing` on a machined housing | Saved workflows built from generic tools: no check-specific code. Each finds the one planted defect in the test part. |
-| **Reusable workflows** | "Save that as a workflow called hole-diameters" → `/hole-diameters` | Claude saves the steps it ran; anyone replays them on any part with no model in the loop, for about $0.003. |
+| **Reusable workflows** | "Save that as a workflow called wall-check" → `/wall-check` | Claude saves the steps it ran; anyone replays them on any part with no model in the loop, for about $0.003. |
 | **Export** | "Export the table as a CSV" | CSV/JSON download links appear in the chat. |
 | **Model tree** | Hide, show and isolate parts | Also available to Claude as a tool ("hide all bolts like this one"). |
 
@@ -160,7 +185,7 @@ On the 464-part test panel, one selected shear tie finds 12 matches: 10 identica
 
 ### Engineering choices
 
-- **Tested against known answers.** The test parts are generated in code, so their correct answers are known exactly. 56 pytest tests check the tools, the saved workflows and the HTTP API against those answer keys, in about 10 seconds and with no model calls (a scripted LLM backend stands in).
+- **Tested against known answers.** The test parts are generated in code, so their correct answers are known exactly. 59 pytest tests check the tools, the saved workflows and the HTTP API against those answer keys, in about 10 seconds and with no model calls (a scripted LLM backend stands in).
 - **One way to report errors.** A tool raises `ToolError` with a message the model can act on. The tool box and the pipeline runner turn it into an error result in one place each; anything else is reported as a bug, with its type.
 - **Each file parsed once, one conversation per tab.** Models are cached by the SHA-256 of their bytes; every upload gets its own workspace ID, conversation and lock.
 - **The tool endpoint is locked down.** Claude Code's MCP server calls back into the app over HTTP. Only loopback callers with a per-process random token get in, and the token is passed in a private temp file, never on a command line.
@@ -195,11 +220,10 @@ uv run --project backend uvicorn server:app --app-dir backend --port 8000
 
 **3.** Open http://localhost:8000 and drag a `.step` or `.stp` file onto the window, or click *browse*.
 
-Things to try on `samples/generated/floor_panel.step`:
-- `Tell me about this part`
-- `Show me a wall thickness heat map. Where is it thinnest?`
-- `List every hole with its diameter and centre position, and export the table as a CSV.`
-- then `/hole-diameters` on another part
+Things to try on `samples/generated/sensor_housing.step` (select the part in the model tree first):
+- `What are the overall size, volume and mass in aluminium 6061?`
+- `Show the wall thickness and highlight anything under 1 mm.`
+- `/edge-distance` and `/hole-spacing`, then load `sensor_housing_rev_b.step` and run `/thin-walls` again
 
 On `samples/generated/stringer_frame_panel.step`, select a shear tie (`TIE-201_001`) in the model tree and ask `Find all parts like this one and show only those`.
 
@@ -221,6 +245,7 @@ No suitable free assembly could be found, and we wanted parts with known answers
 | `samples/generated/hole_plate.step` | 300 × 150 × 5 mm plate, 50 Ø6 holes | 14 holes under 2D edge distance, 32 under 4D pitch |
 | `samples/generated/floor_panel.step` | 600 × 400 mm panel, 3 mm plate, 8 pads, underside pocket | Thickness 2 / 3 / 6 mm, ramps 3→6 mm over 15 mm |
 | `samples/generated/sensor_housing.step` | Machined aluminium housing, 120 × 80 × 40 mm, three pockets, bolt-down flanges | One defect per check: a 0.8 mm rib, a hole at 1.09D edge distance, two holes 1.45D apart, a 12D-deep port, sharp pocket corners |
+| `samples/generated/sensor_housing_rev_b.step` | The supplier's revision B of the housing | Rib 2 thickened to 1.2 mm, so it passes the wall check; the other four problems remain |
 | `samples/generated/fuselage_panel.step` (built locally, 66 MB) | Curved crown panel: skin, 9 stringers, 5 frames, 45 clips, 1,109 rivets | Close rivet pitch, a short edge distance, a thin frame under the same part number, mislabelled clips |
 
 To regenerate them (CadQuery is a dev-only dependency):
@@ -230,10 +255,6 @@ uv run --project backend python tools/generate_panel.py
 ```
 
 The same goes for `tools/generate_plate.py`, `generate_floor_panel.py`, `generate_housing.py` and `generate_fuselage_panel.py`.
-
-## Recording a demo
-
-A demo video can be recorded automatically. `demo/record_demo.py` drives the real app with Playwright, types the prompts, waits for Claude's live answers, and overlays the title, scenario cards and captions. The waits are sped up 4×, and the takes are stitched together with ffmpeg. `demo/render_diagram.py` renders the architecture animations and slide images.
 
 ## Project layout
 
@@ -263,7 +284,7 @@ workflows/         saved workflows (JSON)
 tools/             generators for the synthetic test parts
 samples/generated/ synthetic test parts and their answer keys
 tests/             pytest suite (answer keys as the oracle)
-demo/              video recorder, diagrams, logo
+demo/              script that records the demo video; logo
 ```
 
 `CLAUDE.md` has deeper implementation notes and gotchas.
