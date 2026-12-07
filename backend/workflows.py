@@ -24,8 +24,8 @@ import time
 from pathlib import Path
 
 import pipeline
+from config import WORKFLOWS_DIR
 
-WORKFLOWS_DIR = Path(__file__).resolve().parent.parent / "workflows"
 KINDS = {"solid", "solids", "number", "text"}
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 

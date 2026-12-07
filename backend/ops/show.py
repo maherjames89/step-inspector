@@ -8,7 +8,7 @@ import time
 import numpy as np
 
 import thickness as th
-from config import WORK_DIR
+from config import THICKNESS_DIR
 from kernel import query
 
 from .refs import base_name, match_solids, plain, resolve, resolve_many
@@ -137,7 +137,7 @@ def wall_thickness(model, of: str, highlight_min: float | None = None,
     mask = th.in_range(v, lo_r, hi_r) if ranged else None
     pct = round(float(a[mask].sum()) / total * 100, 2) if ranged else None
     name = f"thickness-solid{sid}-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    out_dir = WORK_DIR / "thickness"
+    out_dir = THICKNESS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     # With a range the viewer highlights it in red and draws the rest grey.
     (out_dir / name).write_text(json.dumps({"solid_id": sid, "min": lo, "max": hi, "edges": edges.tolist(),

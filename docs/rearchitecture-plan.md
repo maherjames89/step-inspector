@@ -1,6 +1,6 @@
 # Rearchitecture plan
 
-Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: steps 1 (tests), 2 (registries, ToolContext, MCP over HTTP), 3 (ops split, ToolError) and 4 (kernel boundary) are done. Delete or fold into `ARCHITECTURE.md` when done.
+Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: steps 1 (tests), 2 (registries, ToolContext, MCP over HTTP), 3 (ops split, ToolError), 4 (kernel boundary) and 5 (api / services / config / prompts) are done. Delete or fold into `ARCHITECTURE.md` when done.
 
 ## Decisions (agreed with the owner)
 
@@ -129,6 +129,7 @@ tests/
 4. **Kernel boundary and domain types**: OCP only in `kernel/`; deduplicate with `IsSame`; add a model fingerprint; separate the viewer mesh from the analysis mesh.
    *Done as `backend/kernel/` (load, topology, mesh, query, features); `geometry.py` is gone and nothing else imports OCP. `IsSame` was not needed: OCP 8's `hash()` already ignores orientation, and the two give identical results on the generated parts. The viewer mesh is now derived from the numpy analysis mesh (one meshing pass); output checked byte-identical to the old code on the housing and the stringer panel. Domain dataclasses (`Ref`, `Feature`) deferred: this step only moved code.*
 5. **Server into routers/services/config**; prompts into files.
+   *Done: `api/` (routers + `create_app`), `services/` (`scene`, `chat`, `workflow_runner`), `config.py` (all paths and limits; `.work` and `workflows/` now named once), `prompts/*.md`. Kept the flat module layout (no `geometry_copilot/` package) so the run command is unchanged. The `ops` → `pipeline` direction from step 3 needed no move: `pipeline.py` imports only `ops.registry` and gets the op table passed in, and `workflows.py` only `pipeline`, so `ops/meta.py` sits on top of both with no cycle.*
 6. **Frontend split**: `protocol.js` + `store.js` first; remove the tool-name switch.
 7. `ARCHITECTURE.md` with decision records, GitHub Actions CI, README diagram.
 

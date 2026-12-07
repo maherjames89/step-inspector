@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from config import WORK_DIR
+from config import EXPORTS_DIR
 
 from .registry import ToolError, op
 
@@ -33,7 +33,7 @@ def export(model, items: list, format: str = "csv", filename: str = "results") -
         text = json.dumps(rows, indent=2)
     stem = re.sub(r"[^A-Za-z0-9_-]+", "-", filename).strip("-") or "results"
     name = f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}.{fmt}"
-    out_dir = WORK_DIR / "exports"
+    out_dir = EXPORTS_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / name).write_text(text)
     return {"filename": name, "url": f"/api/exports/{name}", "format": fmt, "rows": len(rows),

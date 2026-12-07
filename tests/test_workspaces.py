@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import llm
-import server
+from api import create_app
 from conftest import SAMPLES
 from toolbox import ToolContext, Toolbox
 from workspace import ModelRegistry, WorkspaceRegistry
@@ -76,11 +76,13 @@ class ScriptedBackend(llm.LLMBackend):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    models = ModelRegistry(tmp_path)
-    monkeypatch.setattr(server, "models", models)
-    monkeypatch.setattr(server, "workspaces", WorkspaceRegistry(models))
     monkeypatch.setattr(llm, "get_backend", lambda role=llm.CHAT: ScriptedBackend())
-    return TestClient(server.app)
+    models = ModelRegistry(tmp_path)
+    return TestClient(create_app(models, WorkspaceRegistry(models), tool_token="test-token"))
+
+
+def workspace(client, ws_id):
+    return client.app.state.workspaces.get(ws_id)
 
 
 def upload(client, data=HOUSING, name="sensor_housing.step") -> dict:
@@ -126,9 +128,9 @@ def test_workflow_run_streams_results_and_feeds_the_next_chat(client):
     res = client.post(f"/api/workspaces/{ws}/workflows/run", json={"name": "hole-spacing", "solids": [1]})
     result = next(e for e in events(res) if e["type"] == "workflow_result")
     assert result["error"] is None and len(result["table"]) == 2
-    assert server.workspaces.get(ws).last_workflow["workflow"]["name"] == "hole-spacing"
+    assert workspace(client, ws).last_workflow["workflow"]["name"] == "hole-spacing"
     client.post(f"/api/workspaces/{ws}/chat", json={"message": "why?"})
-    assert server.workspaces.get(ws).last_workflow is None          # used once
+    assert workspace(client, ws).last_workflow is None              # used once
 
 
 def test_workflow_with_missing_inputs_asks_for_them(client):
@@ -141,6 +143,23 @@ def test_tool_endpoint_needs_the_token(client):
     ws = upload(client)["workspaceId"]
     url = f"/api/workspaces/{ws}/tools/list_solids"
     # TestClient's peer is "testclient", not loopback: refused before the token is even read.
-    assert client.post(url, json={}, headers={"X-Tool-Token": server.TOOL_TOKEN}).status_code == 403
+    assert client.post(url, json={}, headers={"X-Tool-Token": "test-token"}).status_code == 403
     # Refused before the workspace is looked up: outsiders can't probe which IDs exist.
     assert client.post("/api/workspaces/nope/tools/list_solids", json={}).status_code == 403
+
+
+# --------------------------------------------------------------------------- services, no HTTP
+
+def test_chat_message_carries_selection_and_last_run_once(housing):
+    from services import chat
+    from workspace import Workspace
+    ws = Workspace(id="w", model_id="m", name="h.step", last_workflow={"workflow": {"name": "x"}})
+    text = chat.compose_message(ws, housing, "why?", faces=[1], solids=[1])
+    assert "Faces selected" in text and "Solids selected" in text and "Last workflow run" in text
+    assert ws.last_workflow is None
+    assert "Last workflow run" not in chat.compose_message(ws, housing, "and now?", [], [])
+
+
+def test_tool_files_are_served_by_exact_name_only(client):
+    assert client.get("/api/exports/..%2Fsecrets.csv").status_code == 404
+    assert client.get("/api/thickness/anything.json").status_code == 404

@@ -40,7 +40,7 @@ Geometry Copilot answers them in a browser:
 Browser (chat + Three.js viewer)
    │  upload, chat, /workflow commands          ▲ streamed events (text, tool calls, viewer actions)
    ▼                                            │
-App server (FastAPI, backend/server.py) ────────┘
+App server (FastAPI, backend/api/) ─────────────┘
    │  LLM layer (backend/llm/): one interface, pick a backend
    ├── claude_code: Claude Code headless ── MCP server (backend/mcp_server.py) ── HTTP ──┐
    └── claude_api:  Anthropic SDK, our own tool loop ───────────────── in-process ───┤
@@ -179,7 +179,10 @@ A demo video can be recorded automatically. `demo/record_demo.py` drives the rea
 
 ```
 backend/
-  server.py        FastAPI: upload, chat (via the LLM layer → SSE), workflows, exports, heat-map files
+  server.py        entry point: app = create_app()
+  api/             FastAPI routers (workspaces, chat, workflows, tools, files): HTTP and SSE only
+  services/        what the app does, no HTTP: open a file, run a chat turn, run a workflow
+  prompts/         system prompt and workflow-summary prompt (Markdown)
   llm/             LLM layer: base.py (interface + events), claude_code.py, claude_api.py
   .env.example     settings template: which backend, keys, models
   mcp_server.py    one MCP tool per op, forwarded to the app over HTTP
@@ -187,7 +190,7 @@ backend/
   toolbox.py       tool specs and calls for one workspace (the LLM layer's ToolHost)
   ops/             all 29 tools, one module per kind (select, measure, relate, aggregate,
                    show, export, meta) + registry and ToolError; docstrings = tool descriptions
-  config.py        paths the backend writes to
+  config.py        every path and limit in one place
   pipeline.py      the pipeline language runner and standard step logs
   workflows.py     save, validate, load and replay workflows
   model.py         the loaded model: shape, faces, edges, solids, lazy meshes, fingerprint and features
