@@ -1,4 +1,4 @@
-# Geometry Copilot
+# STEP Inspector
 
 **A STEP file analyzer that lets you ask questions about a 3D model.** Drop a STEP file into the web app, see it in 3D, and ask in plain English. Claude plans and explains; a set of Open Cascade geometry tools does every measurement; the 3D viewer highlights and zooms to what the answer is about.
 
@@ -12,7 +12,7 @@ By Maher James. Built with [Claude Code](https://claude.com/claude-code).
 
 Engineers, reviewers and buyers receive STEP files every day and ask the same questions: *how thick is it here, are these holes too close to the edge, how many of these parts are really the same?* Answering them today means opening a heavy, licensed CAD tool and clicking through features by hand.
 
-Geometry Copilot answers them in a browser:
+STEP Inspector answers them in a browser:
 
 - **No licensed CAD software.** It is built on Open Cascade, an open-source geometry kernel.
 - **No format lock-in.** It reads STEP (ISO 10303), the neutral format every CAD tool exports.

@@ -1,4 +1,4 @@
-"""Record the hackathon demo video of Geometry Copilot (STEP Inspector) with Playwright.
+"""Record a demo video of STEP Inspector with Playwright.
 
 The app must already be running (see CLAUDE.md). This script drives the real app: it loads
 the generated sample parts, types the prompts, waits for Claude's real answers, and overlays a
@@ -278,7 +278,7 @@ def scenario_4(d: Demo):
     d.caption("Same part number, different part: 2.0 mm sheet instead of 1.6 mm.")
     time.sleep(4.5)
     d.caption(None)
-    d.card("", "Geometry Copilot", "Claude reasons. The tools measure. Workflows make it repeatable.",
+    d.card("", "STEP Inspector", "Claude reasons. The tools measure. Workflows make it repeatable.",
            hold=4.0, logo=True, keep=True)
     return [meta, meta2, meta3]
 
@@ -349,7 +349,7 @@ def main():
         d = Demo(page, t0)
         d.overlay()
         if not args.no_title:
-            d.card("", "Geometry Copilot", "A STEP file analyzer that lets you ask questions about a 3D model.",
+            d.card("", "STEP Inspector", "A STEP file analyzer that lets you ask questions about a 3D model.",
                    hold=0, logo=True, keep=True, instant=True)
             d.marks["start"] = d.now() + 0.2      # the video starts on the title card
             time.sleep(3.0)

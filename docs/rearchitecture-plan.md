@@ -103,7 +103,7 @@ Typed SSE events (one schema, shared with the frontend). Errors: one `ToolError`
 ## 5. Target layout
 
 ```
-backend/geometry_copilot/
+backend/step_inspector/
   config.py              paths, limits, model names (one place; `.work` is hard-coded in 4 files today)
   kernel/                the ONLY package importing OCP: io, topology (IsSame + fingerprint), mesh, query
   domain/                Document, Ref, Feature dataclasses; Model = Document + AnalysisCache
@@ -129,7 +129,7 @@ tests/
 4. **Kernel boundary and domain types**: OCP only in `kernel/`; deduplicate with `IsSame`; add a model fingerprint; separate the viewer mesh from the analysis mesh.
    *Done as `backend/kernel/` (load, topology, mesh, query, features); `geometry.py` is gone and nothing else imports OCP. `IsSame` was not needed: OCP 8's `hash()` already ignores orientation, and the two give identical results on the generated parts. The viewer mesh is now derived from the numpy analysis mesh (one meshing pass); output checked byte-identical to the old code on the housing and the stringer panel. Domain dataclasses (`Ref`, `Feature`) deferred: this step only moved code.*
 5. **Server into routers/services/config**; prompts into files.
-   *Done: `api/` (routers + `create_app`), `services/` (`scene`, `chat`, `workflow_runner`), `config.py` (all paths and limits; `.work` and `workflows/` now named once), `prompts/*.md`. Kept the flat module layout (no `geometry_copilot/` package) so the run command is unchanged. The `ops` → `pipeline` direction from step 3 needed no move: `pipeline.py` imports only `ops.registry` and gets the op table passed in, and `workflows.py` only `pipeline`, so `ops/meta.py` sits on top of both with no cycle.*
+   *Done: `api/` (routers + `create_app`), `services/` (`scene`, `chat`, `workflow_runner`), `config.py` (all paths and limits; `.work` and `workflows/` now named once), `prompts/*.md`. Kept the flat module layout (no `step_inspector/` package) so the run command is unchanged. The `ops` → `pipeline` direction from step 3 needed no move: `pipeline.py` imports only `ops.registry` and gets the op table passed in, and `workflows.py` only `pipeline`, so `ops/meta.py` sits on top of both with no cycle.*
 6. **Frontend split**: `protocol.js` + `store.js` first; remove the tool-name switch.
 7. `ARCHITECTURE.md` with decision records, GitHub Actions CI, README diagram.
 
@@ -138,7 +138,7 @@ tests/
 - Run upload parsing and meshing in `asyncio.to_thread`; cap the upload size; write to a temp file and rename only after a successful parse (a bad upload currently destroys the good file).
 - Add an Origin check on POSTs (multipart upload is CSRF-able from any website via localhost).
 - Return 409 for "no model loaded"; make `pipeline._lookup` public.
-- Frontend: check `res.ok`, wrap SSE `JSON.parse`, dispose materials and textures on model load, remove the redundant `?v=N`, add `aria-live` and input labels, one product name ("Geometry Copilot", not "STEP Inspector").
+- Frontend: check `res.ok`, wrap SSE `JSON.parse`, dispose materials and textures on model load, remove the redundant `?v=N`, add `aria-live` and input labels, one product name ("STEP Inspector" everywhere).
 - `logging` instead of `print`; merge the copied `hasattr(t, "name")` enum helper.
 
 ## 8. Open details for the implementer

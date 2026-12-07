@@ -1,6 +1,6 @@
 # STEP Inspector — notes for Claude
 
-Geometry Copilot (the UI still says STEP Inspector): a web app where you drop a STEP file, see it in a Three.js viewer, and ask Claude about its geometry. Architecture notes and the remaining refactor steps: `docs/rearchitecture-plan.md`.
+STEP Inspector: a web app where you drop a STEP file, see it in a Three.js viewer, and ask Claude about its geometry. Architecture notes and the remaining refactor steps: `docs/rearchitecture-plan.md`.
 
 ## Run
 

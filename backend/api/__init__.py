@@ -15,7 +15,7 @@ from . import chat, files, tools, workflows, workspaces
 
 def create_app(models: ModelRegistry | None = None, workspace_registry: WorkspaceRegistry | None = None,
                tool_token: str | None = None) -> FastAPI:
-    app = FastAPI(title="Geometry Copilot")
+    app = FastAPI(title="STEP Inspector")
     # What the server holds: each file parsed once, and one workspace (conversation, last run)
     # per upload, so browser tabs never share a conversation.
     models = models or ModelRegistry(config.MODELS_DIR)

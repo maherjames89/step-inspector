@@ -13,8 +13,7 @@ demo/DEMO_SCRIPT.md
 
 # Generated demo output (rebuild with demo/record_demo.py and demo/render_diagram.py);
 # the slide images stay, the README shows one
-demo/out/*
-!demo/out/slides/
+demo/out/
 
 # 66 MB; rebuild with tools/generate_fuselage_panel.py (the answer key next to it is committed)
 samples/generated/fuselage_panel.step
