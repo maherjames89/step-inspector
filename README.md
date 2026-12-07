@@ -8,6 +8,10 @@ By Maher James. Built with [Claude Code](https://claude.com/claude-code).
 
 ---
 
+
+https://github.com/user-attachments/assets/34c8761d-4f9b-46e9-a1e2-244feffee194
+
+
 ## The question
 
 LLMs can't measure geometry: asked how thick a wall is, a model will guess. CAD kernels measure exactly, but only answer the question you already know how to ask. This project explores what happens when you put the two together, under four rules:
