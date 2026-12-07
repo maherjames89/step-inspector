@@ -1,6 +1,6 @@
 # Rearchitecture plan
 
-Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Nothing here is implemented yet. Delete or fold into `ARCHITECTURE.md` when done.
+Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: step 1 (tests) and step 2 (registries, ToolContext, MCP over HTTP) are done. Delete or fold into `ARCHITECTURE.md` when done.
 
 ## Decisions (agreed with the owner)
 

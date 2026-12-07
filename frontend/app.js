@@ -326,7 +326,7 @@ const tree = createTree($("treeBody"), {
     if (t.kind === "solid") return selectedSolids.has(t.id);
     return false;
   },
-  fetchEdges: (ids) => fetch(`/api/edges?ids=${ids.join(",")}`).then((r) => r.json()),
+  fetchEdges: (ids) => fetch(api(`/edges?ids=${ids.join(",")}`)).then((r) => r.json()),
 });
 
 $("showAll").onclick = showAll;
@@ -431,7 +431,7 @@ function setSelection(ids) {
   tree.refresh();
   const missing = ids.filter((id) => !selection.get(id));
   if (missing.length) {
-    fetch(`/api/faces?ids=${missing.join(",")}`).then((r) => r.json()).then((infos) => {
+    fetch(api(`/faces?ids=${missing.join(",")}`)).then((r) => r.json()).then((infos) => {
       for (const info of infos) if (selection.has(info.face_id)) selection.set(info.face_id, info);
       renderChips();
     });
@@ -709,6 +709,15 @@ function showModel(data) {
 }
 
 // ---------- File loading ----------
+// The server's session for the loaded file: every API call after the upload names it.
+let workspaceId = null;
+const api = (path) => `/api/workspaces/${workspaceId}${path}`;
+
+// Errors from the API come back as {detail}; show that instead of a blank answer.
+async function errorText(res) {
+  try { return (await res.json()).detail || res.statusText; } catch { return res.statusText; }
+}
+
 async function loadFile(file) {
   if (!/\.(step|stp)$/i.test(file.name)) {
     addMsg(`${file.name} isn't a STEP file (.step / .stp).`, "sys");
@@ -718,9 +727,10 @@ async function loadFile(file) {
   const form = new FormData();
   form.append("file", file);
   try {
-    const res = await fetch("/api/upload", { method: "POST", body: form });
+    const res = await fetch("/api/workspaces", { method: "POST", body: form });
+    if (!res.ok) throw new Error(await errorText(res));
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || res.statusText);
+    workspaceId = data.workspaceId;
     showModel(data);
     $("fileLabel").textContent = data.name;
     status.textContent = `Loaded ${data.name}`;
@@ -896,6 +906,10 @@ $("composer").addEventListener("submit", async (e) => {
   const text = $("input").value.trim();
   if (!text || busy) return;
   hideWorkflowMenu();
+  if (!workspaceId) {
+    addMsg("Drop a STEP file in first, then ask away.", "sys");
+    return;
+  }
   if (text.startsWith("/")) return startWorkflow(text);
   $("input").value = "";
   addMsg(text, "user");
@@ -909,12 +923,13 @@ $("composer").addEventListener("submit", async (e) => {
   const turn = addTurn();
   messages.scrollTop = messages.scrollHeight;
   try {
-    const res = await fetch("/api/chat", {
+    const res = await fetch(api("/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text, selection: faces, solids }),
     });
-    await streamInto(turn, res);
+    if (!res.ok) handleEvent(turn, { type: "error", text: await errorText(res) });
+    else await streamInto(turn, res);
   } catch (err) {
     handleEvent(turn, { type: "error", text: `Connection error: ${err.message}` });
   } finally {
@@ -979,7 +994,7 @@ async function startWorkflow(text, extraInputs = {}) {
   }
   setBusy(true);
   try {
-    const res = await fetch("/api/workflows/run", {
+    const res = await fetch(api("/workflows/run"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, inputs, solids: selectedPartIds() }),
@@ -990,7 +1005,7 @@ async function startWorkflow(text, extraInputs = {}) {
       return;
     }
     if (!res.ok) {
-      addMsg((await res.json()).detail || `Could not run /${name}`, "sys");
+      addMsg(await errorText(res), "sys");
       return;
     }
     $("input").value = "";

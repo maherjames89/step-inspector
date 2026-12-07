@@ -7,10 +7,10 @@ backend. The server only forwards the backend's events to the browser as SSE.
 import asyncio
 import json
 import re
-import time
+import secrets
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +21,8 @@ import geometry
 import ops
 import pipeline
 from model import Model
+from toolbox import Remote, ToolContext, Toolbox, call_tool
+from workspace import ModelRegistry, Workspace, WorkspaceRegistry
 
 BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
@@ -129,26 +131,49 @@ async def no_cache(request, call_next):
     response.headers["Cache-Control"] = "no-cache"
     return response
 
-# Single local user: one loaded model and one Claude conversation at a time.
-session: dict = {}
+# What the server holds: each file parsed once, and one workspace (conversation, last run)
+# per upload, so browser tabs never share a conversation.
+models = ModelRegistry(WORK / "models")
+workspaces = WorkspaceRegistry(models)
+# Shared secret for the tool endpoint, handed only to the MCP tool servers this process starts.
+TOOL_TOKEN = secrets.token_urlsafe(32)
+MAX_UPLOAD_MB = 200
 
 
-@app.post("/api/upload")
+def get_workspace(ws_id: str) -> Workspace:
+    try:
+        return workspaces.get(ws_id)
+    except KeyError:
+        raise HTTPException(404, "This session has expired (the server restarted or it was "
+                                 "idle too long). Drop the file in again.")
+
+
+def get_model(ws: Workspace = Depends(get_workspace)) -> Model:
+    return workspaces.model(ws)
+
+
+def _not_busy(ws: Workspace) -> None:
+    if ws.lock.locked():
+        raise HTTPException(409, "Still working on the previous request in this tab.")
+
+
+@app.post("/api/workspaces")
 async def upload(file: UploadFile):
+    """Load a STEP file into a new workspace; returns its ID plus the mesh and tree to draw."""
     if not file.filename.lower().endswith((".step", ".stp")):
         raise HTTPException(400, "Please upload a .step or .stp file")
-    path = WORK / "current.step"
-    path.write_bytes(await file.read())
+    data = await file.read()
+    if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, f"The file is larger than {MAX_UPLOAD_MB} MB.")
     try:
-        model = Model(str(path), file.filename)
+        # Parsing and meshing take seconds on big assemblies: keep the server responsive.
+        model_id = await asyncio.to_thread(models.load, data, file.filename)
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-    (WORK / "current.json").write_text(json.dumps(
-        {"name": file.filename, "path": str(path), "loaded_at": time.time()}))
-    session.clear()
-    session.update(name=file.filename, model=model)  # new file -> new Claude conversation
+    ws = workspaces.create(model_id, file.filename)
+    model = models.get(model_id)
     return {
+        "workspaceId": ws.id,
         "name": file.filename,
         "bbox": model.bbox,
         "solidCount": len(model.solids),
@@ -165,13 +190,13 @@ def _ids(text: str) -> list[int]:
     return [int(x) for x in text.split(",") if x.strip().isdigit()]
 
 
-def _face_infos(ids: list[int]) -> list[dict]:
-    faces = session["model"].faces if "model" in session else []
+def _face_infos(model: Model, ids: list[int]) -> list[dict]:
+    faces = model.faces
     return [geometry.face_info(i, faces[i - 1]) for i in ids if 1 <= i <= len(faces)]
 
 
-def _solid_infos(ids: list[int]) -> list[dict]:
-    solids = session["model"].solids if "model" in session else []
+def _solid_infos(model: Model, ids: list[int]) -> list[dict]:
+    solids = model.solids
     out = []
     for i in ids:
         if 1 <= i <= len(solids):
@@ -184,15 +209,15 @@ def _solid_infos(ids: list[int]) -> list[dict]:
     return out
 
 
-@app.get("/api/faces")
-def face_details(ids: str):
-    """Details for faces the user selected in the viewer, e.g. /api/faces?ids=3,27"""
-    return _face_infos(_ids(ids))
+@app.get("/api/workspaces/{ws_id}/faces")
+def face_details(ids: str, model: Model = Depends(get_model)):
+    """Details for faces the user selected in the viewer, e.g. .../faces?ids=3,27"""
+    return _face_infos(model, _ids(ids))
 
 
-@app.get("/api/edges")
-def edge_details(ids: str):
-    edges = session["model"].edges if "model" in session else []
+@app.get("/api/workspaces/{ws_id}/edges")
+def edge_details(ids: str, model: Model = Depends(get_model)):
+    edges = model.edges
     return [geometry.edge_info(i, edges[i - 1]) for i in _ids(ids) if 1 <= i <= len(edges)]
 
 
@@ -206,46 +231,50 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-def _conversation() -> llm.Conversation:
+def _conversation(ws: Workspace) -> llm.Conversation:
     """The chat's memory, kept by whichever backend is serving the chat."""
     backend = llm.get_backend(llm.CHAT)
-    conv = session.get("conversation")
-    if conv is None or conv.backend != backend.name:
-        conv = session["conversation"] = backend.conversation()
-    return conv
+    if ws.conversation is None or ws.conversation.backend != backend.name:
+        ws.conversation = backend.conversation()
+    return ws.conversation
 
 
-async def _chat_turn(message: str):
-    """Stream one chat turn: the model, with the geometry tools, continuing the conversation."""
-    if "name" not in session:
-        yield _sse({"type": "text", "text": "Drop a STEP file in first, then ask away."})
-        yield _sse({"type": "done"})
-        return
-    backend = llm.get_backend(llm.CHAT)
-    async for ev in backend.run_turn(message, _conversation(), system_prompt=SYSTEM_PROMPT,
-                                     max_tool_calls=MAX_TOOL_CALLS):
-        yield _sse(ev)
+def _toolbox(ws: Workspace, request: Request) -> Toolbox:
+    """The tools for one workspace: in-process, plus the HTTP door for out-of-process agents."""
+    url = f"http://127.0.0.1:{request.url.port}/api/workspaces/{ws.id}/tools"
+    return Toolbox(ToolContext(workspaces.model(ws), ws.id), Remote(url, TOOL_TOKEN))
 
 
-@app.post("/api/chat")
-async def chat(body: ChatIn):
+async def _chat_turn(ws: Workspace, message: str, tools: Toolbox):
+    """Stream one chat turn: the model, with the workspace's tools, continuing its conversation."""
+    async with ws.lock:
+        backend = llm.get_backend(llm.CHAT)
+        async for ev in backend.run_turn(message, _conversation(ws), tools=tools,
+                                         system_prompt=SYSTEM_PROMPT, max_tool_calls=MAX_TOOL_CALLS):
+            yield _sse(ev)
+
+
+@app.post("/api/workspaces/{ws_id}/chat")
+async def chat(body: ChatIn, request: Request, ws: Workspace = Depends(get_workspace)):
+    _not_busy(ws)
+    model = workspaces.model(ws)
     message = body.message
     # The last workflow run rides along with the next message (once), so the main model can
     # explain or change it. The summary call itself ran separately and never saw this chat.
-    last = session.pop("last_workflow", None)
+    last, ws.last_workflow = ws.last_workflow, None
     if last:
         message = (f"[Last workflow run, shown to the user just before this message: "
                    f"{json.dumps(last)}. If the user asks to change or fix the workflow, work from "
                    f"this definition and log, then save the new version only after they approve it.]"
                    f"\n\n{message}")
     # Tell Claude what "this" refers to: what is selected in the viewer.
-    if body.solids and "model" in session:
-        message = (f"[Solids selected in the viewer: {json.dumps(_solid_infos(body.solids))}. "
+    if body.solids:
+        message = (f"[Solids selected in the viewer: {json.dumps(_solid_infos(model, body.solids))}. "
                    f"They are solid_ids in the same numbering the tools use.]\n\n{message}")
-    if body.selection and "model" in session:
-        message = (f"[Faces selected in the viewer: {json.dumps(_face_infos(body.selection))}. "
+    if body.selection:
+        message = (f"[Faces selected in the viewer: {json.dumps(_face_infos(model, body.selection))}. "
                    f"They are face_ids in the same numbering the tools use.]\n\n{message}")
-    return StreamingResponse(_chat_turn(message), media_type="text/event-stream",
+    return StreamingResponse(_chat_turn(ws, message, _toolbox(ws, request)), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
 
 
@@ -288,17 +317,23 @@ def _summary_prompt(wf, used, run, table) -> str:
     )
 
 
-async def _run_workflow(wf, values, used):
+async def _run_workflow(ws: Workspace, wf, values, used):
+    async with ws.lock:
+        async for ev in _workflow_events(ws, wf, values, used):
+            yield ev
+
+
+async def _workflow_events(ws: Workspace, wf, values, used):
     yield _sse({"type": "workflow_start", "name": wf["name"], "title": wf.get("title", ""),
                 "inputs": used})
-    model = session["model"]
+    model = workspaces.model(ws)
     run = await asyncio.to_thread(pipeline.run, model, wf["steps"], ops.OPS, values)
     table = workflows.results_table(wf, run) if "error" not in run else None
     yield _sse({"type": "workflow_result", "log": run["log"], "viewer": run["viewer"],
                 "table": table, "error": run.get("error"), "failedStep": run.get("failed_step")})
     # Remember the run: the user's next chat message carries it, so "change it" or "why?"
     # has full context without the summary call resuming the whole conversation.
-    session["last_workflow"] = {"workflow": wf, "inputs": used, "log": run["log"],
+    ws.last_workflow = {"workflow": wf, "inputs": used, "log": run["log"],
                                 "error": run.get("error"), "table": (table or [])[:30]}
     # A fresh, tool-less call on the cheap summary model: it never sees or changes the chat.
     backend = llm.get_backend(llm.SUMMARY)
@@ -306,10 +341,9 @@ async def _run_workflow(wf, values, used):
         yield _sse(ev)
 
 
-@app.post("/api/workflows/run")
-async def run_workflow(body: WorkflowRunIn):
-    if "model" not in session:
-        raise HTTPException(400, "Load a STEP file first.")
+@app.post("/api/workspaces/{ws_id}/workflows/run")
+async def run_workflow(body: WorkflowRunIn, ws: Workspace = Depends(get_workspace)):
+    _not_busy(ws)
     try:
         wf = workflows.load(body.name)
     except KeyError as e:
@@ -319,8 +353,29 @@ async def run_workflow(body: WorkflowRunIn):
     if missing:
         # Nothing is assumed: the browser shows a form for these and runs again.
         return JSONResponse({"missing": missing, "workflow": wf}, status_code=422)
-    return StreamingResponse(_run_workflow(wf, values, used), media_type="text/event-stream",
+    return StreamingResponse(_run_workflow(ws, wf, values, used), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
+
+
+# --------------------------------------------------------------------------- tool endpoint
+
+def local_tool_caller(request: Request) -> None:
+    """Only the MCP tool servers this process started: loopback and the per-process token.
+    Checked before the workspace is looked up, so outsiders learn nothing about workspaces."""
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "Local callers only.")
+    if not secrets.compare_digest(request.headers.get("X-Tool-Token", ""), TOOL_TOKEN):
+        raise HTTPException(403, "Bad tool token.")
+
+
+@app.post("/api/workspaces/{ws_id}/tools/{name}", dependencies=[Depends(local_tool_caller)])
+async def run_tool(name: str, request: Request, model: Model = Depends(get_model)):
+    """Run one tool on a workspace's model, for agents running outside this process (the MCP
+    server Claude Code starts)."""
+    args = await request.json()
+    ctx = ToolContext(model, request.path_params["ws_id"])
+    text = await asyncio.to_thread(call_tool, ctx, name, args)
+    return JSONResponse(content=json.loads(text))
 
 
 @app.get("/api/exports/{name}")

@@ -1,23 +1,38 @@
 """Backend: Claude Code, headless (`claude -p --output-format stream-json`).
 
 Claude Code runs the agent loop and keeps the conversation (we resume its session id). It
-reaches the geometry tools through our MCP server (mcp_server.py) and nothing else. Auth is
-whatever the `claude` CLI is signed in with.
+reaches the tools only through our MCP server (mcp_server.py), a separate process that forwards
+every call to the ToolHost's `remote` endpoint, so the tools run in the app's process on the
+workspace's model. Auth is whatever the `claude` CLI is signed in with.
 """
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
 
-from .base import CHAT, SUMMARY, Conversation, LLMBackend, limit_text
+from .base import CHAT, SUMMARY, Conversation, LLMBackend, ToolHost, limit_text
 from .settings import settings
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-MCP_CONFIG = json.dumps({
-    "mcpServers": {"step": {"command": sys.executable, "args": [str(BACKEND_DIR / "mcp_server.py")]}}
-})
+
+
+def _mcp_config_file(tools: ToolHost) -> Path:
+    """Our MCP server, told where to forward tool calls, as a config file only this user can
+    read (passing it inline would put the token on `claude`'s command line). Delete it after."""
+    if tools.remote is None:
+        raise RuntimeError("The Claude Code backend needs a ToolHost with a remote endpoint.")
+    env = {"TOOLS_URL": tools.remote.url, "TOOLS_TOKEN": tools.remote.token}
+    config = {"mcpServers": {"step": {
+        "command": sys.executable, "args": [str(BACKEND_DIR / "mcp_server.py")], "env": env}}}
+    fd, path = tempfile.mkstemp(prefix="mcp-", suffix=".json")      # created with mode 0600
+    with os.fdopen(fd, "w") as f:
+        json.dump(config, f)
+    return Path(path)
+
+
 NO_MCP = json.dumps({"mcpServers": {}})
 # Claude runs from a folder outside the repo, so it does not load the developers' CLAUDE.md
 # (project notes, test answer keys) into the app's conversations.
@@ -82,21 +97,22 @@ class ClaudeCodeBackend(LLMBackend):
     def model_for(self, role: str) -> str | None:
         return settings().get(f"LLM_MODEL_{role.upper()}") or MODELS.get(role)
 
-    def run_turn(self, message, conversation, *, system_prompt, role=CHAT, max_tool_calls=10):
-        return self._run(message, system_prompt, self.model_for(role), conversation, tools=True,
+    def run_turn(self, message, conversation, *, tools, system_prompt, role=CHAT, max_tool_calls=10):
+        return self._run(message, system_prompt, self.model_for(role), conversation, tools=tools,
                          max_tool_calls=max_tool_calls)
 
     def complete(self, prompt, *, system_prompt, role=SUMMARY):
-        return self._run(prompt, system_prompt, self.model_for(role), None, tools=False)
+        return self._run(prompt, system_prompt, self.model_for(role), None, tools=None)
 
     async def _run(self, message, system_prompt, model, conversation, *, tools, max_tool_calls=10):
         CLAUDE_CWD.mkdir(exist_ok=True)
+        config = _mcp_config_file(tools) if tools else None
         cmd = [
             "claude", "-p", message,
             "--output-format", "stream-json", "--verbose",
             "--tools", "",
             "--strict-mcp-config",
-            "--mcp-config", MCP_CONFIG if tools else NO_MCP,
+            "--mcp-config", str(config) if config else NO_MCP,
             "--system-prompt", system_prompt,
         ]
         if tools:
@@ -140,3 +156,5 @@ class ClaudeCodeBackend(LLMBackend):
         finally:
             if proc.returncode is None:
                 proc.kill()
+            if config:
+                config.unlink(missing_ok=True)

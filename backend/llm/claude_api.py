@@ -1,7 +1,7 @@
 """Backend: the Claude API (Messages API) through the official Anthropic SDK.
 
 Unlike Claude Code, here the app runs the agent loop itself: call the model, run the tools it
-asks for in-process (llm/tools.py), send the results back, repeat until it answers or the
+asks for in-process (through the ToolHost it is given), send the results back, repeat until it answers or the
 tool-call cap is reached. The conversation is the list of API messages, kept in
 Conversation.data["messages"].
 
@@ -21,8 +21,7 @@ import re
 import time
 
 import anthropic
-from . import tools as geometry_tools
-from .base import CHAT, SUMMARY, Conversation, LLMBackend, empty_usage, limit_text
+from .base import CHAT, SUMMARY, Conversation, LLMBackend, ToolHost, empty_usage, limit_text
 from .settings import settings as _settings
 
 OPENROUTER_URL = "https://openrouter.ai/api"
@@ -115,8 +114,8 @@ class ClaudeAPIBackend(LLMBackend):
         return {"type": "done", "isError": is_error, "durationMs": int((time.monotonic() - t0) * 1000),
                 "costUsd": round(cost, 6), "usage": usage}
 
-    async def run_turn(self, message, conversation: Conversation, *, system_prompt, role=CHAT,
-                       max_tool_calls=10):
+    async def run_turn(self, message, conversation: Conversation, *, tools: ToolHost, system_prompt,
+                       role=CHAT, max_tool_calls=10):
         t0 = time.monotonic()
         try:
             client, via_openrouter = self._client()
@@ -133,7 +132,7 @@ class ClaudeAPIBackend(LLMBackend):
         else:
             history.append({"role": "user", "content": [{"type": "text", "text": message}]})
         system = [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
-        tool_list = list(geometry_tools.tool_specs())
+        tool_list = list(tools.specs())
 
         while True:
             try:
@@ -170,7 +169,7 @@ class ClaudeAPIBackend(LLMBackend):
                                    f"in check. Ask again more narrowly, or say \"continue\".")
                 else:
                     calls += 1
-                    text = await asyncio.to_thread(geometry_tools.call_tool, block.name, block.input)
+                    text = await asyncio.to_thread(tools.call, block.name, block.input)
                     is_error = False
                 yield {"type": "tool_result", "id": block.id, "isError": is_error, "text": limit_text(text)}
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": text,

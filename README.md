@@ -42,11 +42,12 @@ Browser (chat + Three.js viewer)
    ▼                                            │
 App server (FastAPI, backend/server.py) ────────┘
    │  LLM layer (backend/llm/): one interface, pick a backend
-   ├── claude_code: Claude Code headless ── tools via ──► MCP server (backend/mcp_server.py)
-   └── claude_api:  Anthropic SDK, our own tool loop ── tools in-process (backend/llm/tools.py)
-                                                         │  both: one tool per op in backend/ops.py
+   ├── claude_code: Claude Code headless ── MCP server (backend/mcp_server.py) ── HTTP ──┐
+   └── claude_api:  Anthropic SDK, our own tool loop ───────────────── in-process ───┤
+                                       tools of one workspace (backend/toolbox.py) ◄┘
+                                       one tool per op in backend/ops.py
                                                          ▼
-                                              Open Cascade (OCP) on the loaded model
+                         Open Cascade (OCP) on that workspace's model (parsed once per file)
 ```
 
 **The model sits behind an interface.** The app asks for two things: an agent turn with the geometry tools (`run_turn`), and a one-shot call with no tools for workflow summaries (`complete`). Every backend streams the same events, so the browser doesn't know which one answered.
@@ -87,7 +88,7 @@ Claude can send a known sequence of steps in **one** `run_pipeline` call instead
 A **workflow** is a pipeline plus named inputs, saved in `workflows/*.json`:
 - Claude offers to save after a multi-step answer. For each number it asks whether it should be required or have a default; selections are always inputs.
 - `save_workflow` checks that no part reference is fixed and that every input is used, and replays the workflow before storing it.
-- Typing `/name` in the chat runs it directly (`POST /api/workflows/run`), with no model in the loop. Missing inputs bring up a form.
+- Typing `/name` in the chat runs it directly (`POST /api/workspaces/{id}/workflows/run`), with no model in the loop. Missing inputs bring up a form.
 - A fresh, tool-less Haiku call writes a two-line summary from the step log, at about $0.002–0.004.
 - The run is attached to your next chat message, so "why?" or "adapt it" goes to Claude with full context.
 
@@ -181,7 +182,9 @@ backend/
   server.py        FastAPI: upload, chat (via the LLM layer → SSE), workflows, exports, heat-map files
   llm/             LLM layer: base.py (interface + events), claude_code.py, claude_api.py, tools.py
   .env.example     settings template: which backend, keys, models
-  mcp_server.py    one MCP tool per op, with the loaded model filled in
+  mcp_server.py    one MCP tool per op, forwarded to the app over HTTP
+  workspace.py     model and workspace registries (each file parsed once, one workspace per upload)
+  toolbox.py       tool specs and calls for one workspace (the LLM layer's ToolHost)
   ops.py           all 29 tools (docstrings = tool descriptions)
   pipeline.py      the pipeline language runner and standard step logs
   workflows.py     save, validate, load and replay workflows

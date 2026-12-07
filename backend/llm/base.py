@@ -2,9 +2,9 @@
 
 The app needs two things from a model:
 
-  run_turn(message, conversation, ...)  one chat turn of the agent: the model may call the
-                                       geometry tools (ops.OPS) any number of times, up to
-                                       max_tool_calls, and keeps the conversation going.
+  run_turn(message, conversation, tools, ...)  one chat turn of the agent: the model may call
+                                       the tools in `tools` (a ToolHost) up to max_tool_calls
+                                       times, and keeps the conversation going.
   complete(prompt, ...)                one standalone call with no tools and no conversation
                                        (the workflow summary).
 
@@ -24,6 +24,7 @@ focus, heat map...) from tool_result events, so a backend must emit one per tool
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Protocol
 
 Event = dict
 
@@ -40,6 +41,24 @@ class Conversation:
     data: dict = field(default_factory=dict)
 
 
+class Remote(Protocol):
+    url: str        # POST {url}/{tool name}, JSON arguments in, the tool's JSON result out
+    token: str      # sent as the X-Tool-Token header
+
+
+class ToolHost(Protocol):
+    """The tools a turn may use, supplied by the app. Backends never import the tools or know
+    which model they run on: in-process backends call `call`; backends whose agent loop runs
+    in another process point it at `remote`."""
+    remote: Remote | None
+
+    def specs(self) -> tuple[dict, ...]:
+        """Tool definitions: {"name", "description", "input_schema"}, in a stable order."""
+
+    def call(self, name: str, args: dict) -> str:
+        """Run one tool (blocking); its JSON result as text, errors as {"error": ...}."""
+
+
 class LLMBackend(ABC):
     name: str = ""
 
@@ -47,9 +66,9 @@ class LLMBackend(ABC):
         return Conversation(backend=self.name)
 
     @abstractmethod
-    def run_turn(self, message: str, conversation: Conversation, *, system_prompt: str,
-                 role: str = CHAT, max_tool_calls: int = 10) -> AsyncIterator[Event]:
-        """Stream one agent turn with the geometry tools, continuing `conversation`."""
+    def run_turn(self, message: str, conversation: Conversation, *, tools: ToolHost,
+                 system_prompt: str, role: str = CHAT, max_tool_calls: int = 10) -> AsyncIterator[Event]:
+        """Stream one agent turn with `tools`, continuing `conversation`."""
 
     @abstractmethod
     def complete(self, prompt: str, *, system_prompt: str, role: str = SUMMARY) -> AsyncIterator[Event]:

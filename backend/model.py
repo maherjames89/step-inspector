@@ -1,16 +1,14 @@
 """A loaded STEP model: geometry, stable IDs and lazily computed extras.
 
-Everything that calls operations (the MCP server for Claude, the workflow runner, the web
-server) goes through this class, so face/edge/solid IDs are identical everywhere.
+The server parses each file once (workspace.ModelRegistry) and every caller of the ops (chat
+tools, the workflow runner, the viewer endpoints) uses that one instance, so face/edge/solid
+IDs are identical everywhere.
 """
 
-import json
 from functools import cached_property
 from pathlib import Path
 
 import geometry as g
-
-WORK = Path(__file__).resolve().parent / ".work"
 
 
 class Model:
@@ -75,19 +73,3 @@ class Model:
         if not 1 <= solid_id <= len(self.solids):
             raise ValueError(f"Unknown solid {solid_id}; valid ids are 1..{len(self.solids)}.")
         return self.solids[solid_id - 1]
-
-
-_current: dict = {}
-
-
-def current() -> Model:
-    """The model the user has loaded in the app (written by the web server to .work/)."""
-    meta_path = WORK / "current.json"
-    if not meta_path.exists():
-        raise RuntimeError("No STEP file is loaded. Ask the user to drop one into the app.")
-    meta = json.loads(meta_path.read_text())
-    key = (meta["path"], meta["loaded_at"])
-    if _current.get("key") != key:
-        _current.clear()
-        _current.update(key=key, model=Model(meta["path"], meta["name"]))
-    return _current["model"]

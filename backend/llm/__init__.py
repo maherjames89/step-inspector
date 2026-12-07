@@ -8,7 +8,7 @@ To add a provider: subclass LLMBackend, emit the events described in base.py, an
 in BACKENDS below.
 """
 
-from .base import CHAT, SUMMARY, Conversation, Event, LLMBackend  # noqa: F401
+from .base import CHAT, SUMMARY, Conversation, Event, LLMBackend, ToolHost  # noqa: F401
 from .claude_api import ClaudeAPIBackend
 from .claude_code import ClaudeCodeBackend
 from .settings import settings
