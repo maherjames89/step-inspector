@@ -1,6 +1,6 @@
 # STEP Inspector — notes for Claude
 
-Hackathon project (submissions close 26 Nov 2026, no extension): a web app where you drop a STEP file, see it in a Three.js viewer, and ask Claude about its geometry. Plan and idea log: `PLAN.md` and the Claude Doc "STEP File Claude Agent - Hackathon Plan" (https://claude.ai/artifact/TKeu7JvZHiKUbRpnhNMtD1) — the doc is the newer source; read it for current direction.
+Geometry Copilot (the UI still says STEP Inspector): a web app where you drop a STEP file, see it in a Three.js viewer, and ask Claude about its geometry. Architecture notes and the remaining refactor steps: `docs/rearchitecture-plan.md`.
 
 ## Run
 
