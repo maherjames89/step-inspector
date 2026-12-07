@@ -3,7 +3,7 @@
 import pytest
 
 from conftest import answer_key
-from ops import OPS
+from ops import OPS, ToolError
 
 
 def test_floor_panel_thickness_range(floor_panel):
@@ -27,7 +27,8 @@ def test_thickness_highlight_range_is_half_open(housing):
 
 
 def test_thickness_rejects_an_empty_range(housing):
-    assert "error" in OPS["wall_thickness"](housing, of="solid:1", highlight_min=3, highlight_max=1)
+    with pytest.raises(ToolError):
+        OPS["wall_thickness"](housing, of="solid:1", highlight_min=3, highlight_max=1)
 
 
 def _tie_ids(panel):

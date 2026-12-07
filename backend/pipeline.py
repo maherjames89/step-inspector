@@ -21,6 +21,8 @@ This is the small JSON language Claude uses to send a whole sequence in one tool
 import re
 import time
 
+from ops.registry import ToolError
+
 VERSION = 1
 MAX_CALLS = 5000
 VIEWER_OPS = {"highlight", "set_visibility", "find_similar", "focus", "export", "wall_thickness"}   # results the browser applies
@@ -225,14 +227,14 @@ def run(model, steps: list, ops: dict, inputs: dict | None = None) -> dict:
                 t0 = time.time()
                 try:
                     value = ops[name](model, **args)
-                except Exception as e:                      # any failure, with its real cause
+                except ToolError as e:                      # the op refused, with its reason
+                    rec.update(status="error", error=str(e), ms=round((time.time() - t0) * 1000))
+                    raise PipelineError(sid, f"{name}: {e}")
+                except Exception as e:                      # a bug, with its real cause
                     msg = f"{type(e).__name__}: {e}"
                     rec.update(status="error", error=msg, ms=round((time.time() - t0) * 1000))
                     raise PipelineError(sid, f"{name} failed: {msg} (args: {_short(args)})")
                 rec["ms"] = round((time.time() - t0) * 1000)
-                if isinstance(value, dict) and "error" in value:
-                    rec.update(status="error", error=value["error"])
-                    raise PipelineError(sid, f"{name}: {value['error']}")
                 rec.update(output=compact(value), notes=_notes(value), warnings=_warnings(value))
                 out[sid] = value
                 if name in VIEWER_OPS:

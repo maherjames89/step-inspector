@@ -1,4 +1,4 @@
-"""MCP server for the Claude Code backend: exposes the ops in ops.py as tools.
+"""MCP server for the Claude Code backend: exposes the ops in the ops package as tools.
 
 Thin and stateless. Claude Code starts this as its own child process, so it shares no memory
 with the app; it loads no model. Each tool call is forwarded over HTTP to the app's tool

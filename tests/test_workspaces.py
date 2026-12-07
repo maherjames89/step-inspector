@@ -53,7 +53,7 @@ def test_toolbox_runs_tools_and_reports_errors(housing):
     assert names == sorted(names) and "wall_thickness" in names
     assert len(json.loads(tools.call("get_features", {"of": "solid:1", "kind": "hole"}))) == 7
     assert "Unknown tool" in json.loads(tools.call("nope", {}))["error"]
-    assert "failed" in json.loads(tools.call("get_faces", {"of": "solid:99"}))["error"]
+    assert "Unknown reference" in json.loads(tools.call("get_faces", {"of": "solid:99"}))["error"]
 
 
 # --------------------------------------------------------------------------- HTTP API

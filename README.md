@@ -45,7 +45,7 @@ App server (FastAPI, backend/server.py) ────────┘
    ├── claude_code: Claude Code headless ── MCP server (backend/mcp_server.py) ── HTTP ──┐
    └── claude_api:  Anthropic SDK, our own tool loop ───────────────── in-process ───┤
                                        tools of one workspace (backend/toolbox.py) ◄┘
-                                       one tool per op in backend/ops.py
+                                       one tool per op in backend/ops/ 
                                                          ▼
                          Open Cascade (OCP) on that workspace's model (parsed once per file)
 ```
@@ -67,7 +67,7 @@ Another provider is one new class in `backend/llm/`.
 5. **Big data skips the model.** The heat map (about 2 MB) goes straight to the viewer; Claude gets a 1 KB summary with located thin regions.
 6. **Do it once, then replay.** A good multi-step answer becomes a deterministic workflow.
 
-### The tools (`backend/ops.py`)
+### The tools (`backend/ops/`)
 
 | Group | Tools |
 |---|---|
@@ -180,12 +180,14 @@ A demo video can be recorded automatically. `demo/record_demo.py` drives the rea
 ```
 backend/
   server.py        FastAPI: upload, chat (via the LLM layer → SSE), workflows, exports, heat-map files
-  llm/             LLM layer: base.py (interface + events), claude_code.py, claude_api.py, tools.py
+  llm/             LLM layer: base.py (interface + events), claude_code.py, claude_api.py
   .env.example     settings template: which backend, keys, models
   mcp_server.py    one MCP tool per op, forwarded to the app over HTTP
   workspace.py     model and workspace registries (each file parsed once, one workspace per upload)
   toolbox.py       tool specs and calls for one workspace (the LLM layer's ToolHost)
-  ops.py           all 29 tools (docstrings = tool descriptions)
+  ops/             all 29 tools, one module per kind (select, measure, relate, aggregate,
+                   show, export, meta) + registry and ToolError; docstrings = tool descriptions
+  config.py        paths the backend writes to
   pipeline.py      the pipeline language runner and standard step logs
   workflows.py     save, validate, load and replay workflows
   model.py         the loaded model: shape, faces, edges, solids, lazy mesh and features

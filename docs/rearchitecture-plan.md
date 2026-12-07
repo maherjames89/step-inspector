@@ -1,6 +1,6 @@
 # Rearchitecture plan
 
-Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: step 1 (tests) and step 2 (registries, ToolContext, MCP over HTTP) are done. Delete or fold into `ARCHITECTURE.md` when done.
+Working notes for the modular rearchitecture. Written 6 Dec 2026 from four layer reviews (frontend, server/API, tools/MCP/LLM, geometry core) plus an independent SOLID / design-pattern review of the viewer design. Status: steps 1 (tests), 2 (registries, ToolContext, MCP over HTTP) and 3 (ops split, ToolError) are done. Delete or fold into `ARCHITECTURE.md` when done.
 
 ## Decisions (agreed with the owner)
 
@@ -125,6 +125,7 @@ tests/
 1. **Tests first**: pytest oracle tests on `hole_plate`, `floor_panel`, `sensor_housing`, `stringer_frame_panel` (answer keys in `samples/generated/*.json`); pipeline and workflow unit tests; replay saved workflows; `FakeBackend` API tests; `node --test` for pure JS helpers. Estimated runtime under 15 s.
 2. **Registries + `ToolContext`**: remove `model.current()` and `current.json`; MCP adapter forwards to the server over HTTP.
 3. **Split `ops.py`** into `tools/` (with a registry and typed viewer verbs); one error convention; no mid-file or in-function imports (a dependency-direction problem: `ops` imports `pipeline`/`workflows`, which are built on top of it).
+   *Done as `backend/ops/` (`tools/` already holds the part generators). Typed viewer verbs moved to step 6, where the browser side changes with them. Imports are all top-level now, but `ops/meta.py` still imports `pipeline`/`workflows`; resolving that direction belongs with step 5 (services).*
 4. **Kernel boundary and domain types**: OCP only in `kernel/`; deduplicate with `IsSame`; add a model fingerprint; separate the viewer mesh from the analysis mesh.
 5. **Server into routers/services/config**; prompts into files.
 6. **Frontend split**: `protocol.js` + `store.js` first; remove the tool-name switch.

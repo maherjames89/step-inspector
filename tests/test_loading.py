@@ -19,7 +19,7 @@ def test_single_parts_have_one_solid(hole_plate, floor_panel, housing):
 def test_assembly_keeps_step_part_names(stringer_panel):
     key = answer_key("stringer_frame_panel")
     assert len(stringer_panel.solids) == key["solids"]
-    names = Counter(ops._base_name(s["name"]) for s in stringer_panel.solids)
+    names = Counter(ops.base_name(s["name"]) for s in stringer_panel.solids)
     assert dict(names) == key["groups_by_part_number"]
 
 

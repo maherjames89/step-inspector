@@ -64,7 +64,9 @@ def call_tool(ctx: ToolContext, name: str, args: dict) -> str:
         return json.dumps({"error": f"Unknown tool {name!r}."})
     try:
         result = fn(ctx.model, **(args or {}))
-    except Exception as e:
+    except ops.ToolError as e:
+        result = e.as_result()
+    except Exception as e:                      # a bug: report it with its type
         result = {"error": f"{name} failed: {type(e).__name__}: {e}"}
     return json.dumps(result, default=str)
 

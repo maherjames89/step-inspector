@@ -9,6 +9,7 @@ import pytest
 
 import pipeline
 import workflows
+from ops import ToolError
 from conftest import ROOT
 
 # Stub ops with the real signature op(model, **params).
@@ -17,7 +18,7 @@ OPS = {
                             {"ref": "feature:1.2", "d": 8.0, "xy": [5, 9]}],
     "double": lambda model, x: x * 2,
     "echo": lambda model, **kw: kw,
-    "fails": lambda model: {"error": "no such solid"},
+    "fails": lambda model: (_ for _ in ()).throw(ToolError("no such solid")),
     "raises": lambda model: 1 / 0,
     "highlight": lambda model, refs, label: {"face_ids": [1], "label": label},
     "run_pipeline": lambda model, steps: {},
