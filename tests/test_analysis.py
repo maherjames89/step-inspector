@@ -51,3 +51,10 @@ def test_similar_separates_the_planted_thick_ties(stringer_panel):
     assert res["count"] == 10
     assert thick.isdisjoint(res["match_ids"])
     assert thick <= {r["solid_id"] for r in res["near_misses"]}
+
+
+def test_sizes_are_exact_even_after_meshing(housing):
+    from kernel import query
+    housing.mesh                                  # meshing used to pad the box by 0.02 mm
+    box = query.bounding_box(housing.shape)
+    assert [round(h - lo, 6) for lo, h in zip(box["min"], box["max"])] == [120.0, 80.0, 40.0]

@@ -78,3 +78,17 @@ def test_hole_spacing_finds_only_the_planted_pair(housing):
 ])
 def test_floor_panel_passes_every_check(floor_panel, name, failures):
     assert failures(run_workflow(floor_panel, name)) == []
+
+
+# --------------------------------------------------------------------- sensor housing, revision B
+
+def test_rev_b_passes_the_wall_check(housing_rev_b):
+    assert answer_key("sensor_housing_rev_b")["nominal"]["rib_2"] == 1.2
+    run = run_workflow(housing_rev_b, "thin-walls")
+    assert not run.get("error") and not run["table"]
+
+
+def test_rev_b_keeps_the_other_planted_problems(housing_rev_b):
+    hole = answer_key("sensor_housing_rev_b")["holes"]["right_edge"]
+    kept = run_workflow(housing_rev_b, "edge-distance")["results"]["checked"]["kept"]
+    assert [k["center"][:2] for k in kept] == [pytest.approx(hole["center"], abs=0.01)]

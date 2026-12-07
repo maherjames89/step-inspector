@@ -49,6 +49,11 @@ def housing():
 
 
 @pytest.fixture(scope="session")
+def housing_rev_b():
+    return load_part("sensor_housing_rev_b")
+
+
+@pytest.fixture(scope="session")
 def stringer_panel():
     return load_part("stringer_frame_panel")
 

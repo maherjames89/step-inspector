@@ -78,8 +78,10 @@ def inertia(shape):
 
 
 def bounding_box(shape) -> dict:
+    """Exact axis-aligned box. (The plain Add pads by the mesh deflection once a shape is meshed:
+    a 120 mm part read 120.02.)"""
     box = Bnd_Box()
-    BRepBndLib.Add_s(shape, box)
+    BRepBndLib.AddOptimal_s(shape, box, False, False)   # no triangulation, no tolerance padding
     return {"min": xyz(box.CornerMin()), "max": xyz(box.CornerMax())}
 
 

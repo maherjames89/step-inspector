@@ -754,6 +754,18 @@ window.addEventListener("drop", (e) => {
 $("picker").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
 
 // ---------- Chat (streams Claude's activity, then the answer) ----------
+// Strikethrough only for ~~double~~ tildes: answers use "~80 mm" to mean "about", and marked's
+// GFM mode would strike out the text between two single tildes. (Returning undefined, not
+// false, skips marked's own single-tilde rule.)
+marked.use({
+  tokenizer: {
+    del(src) {
+      const m = /^~~(?=\S)([\s\S]*?\S)~~(?!~)/.exec(src);
+      if (m) return { type: "del", raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) };
+      return undefined;
+    },
+  },
+});
 const md = (text) => DOMPurify.sanitize(marked.parse(text));
 
 let activeTurn = null;   // the answer currently streaming (exports add their download link to it)
